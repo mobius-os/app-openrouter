@@ -82,16 +82,19 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
   const auth = { Authorization: `Bearer ${token}` }
   const [range, setRange] = useState('week')
   const [state, setState] = useState('loading')   // loading | ok | needed | pending | denied | error
-  const [error, setError] = useState('')
-  const [daily, setDaily] = useState(null)
-  const [apps, setApps] = useState(null)
-  const [asOf, setAsOf] = useState('')
+  // Results and failures carry the period they were read for, and only the
+  // latest request may write them: a slower answer for a period the owner
+  // has left is dropped, and rows never show under another period's label.
+  const [result, setResult] = useState(null)      // { days, rows, curStart, apps, asOf }
+  const [failure, setFailure] = useState(null)    // { days, message }
+  const latest = useRef(0)
   const [showAll, setShowAll] = useState(false)
   const pollRef = useRef(null)
   const days = RANGES.find((r) => r.id === range).days
 
   const load = useCallback(async () => {
-    setError('')
+    const request = ++latest.current
+    setFailure(null)
     const end = daysAgo(1)
     const start = daysAgo(days * 2)    // this period and the one before, for the change
     const curStart = iso(daysAgo(days))
@@ -100,15 +103,20 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
         getJson(`${BASE}/rankings-daily?start_date=${iso(start)}&end_date=${iso(end)}`, auth),
         getJson(`${BASE}/app-rankings?sort=popular&limit=${TOP}&start_date=${curStart}&end_date=${iso(end)}`, auth),
       ])
-      setDaily({ rows: rk.data || [], curStart })
-      setApps(ap.data || [])
-      setAsOf(rk.meta?.as_of || '')
+      if (request !== latest.current) return
+      setResult({ days, rows: rk.data || [], curStart, apps: ap.data || [], asOf: rk.meta?.as_of || '' })
       setState('ok')
     } catch (e) {
+      if (request !== latest.current) return
       if (e instanceof Refused) { setState((s) => (s === 'pending' ? s : 'needed')); return }
-      setError(e.message); setState('error')
+      setFailure({ days, message: e.message }); setState('error')
     }
   }, [days, token])
+  // Only what was read for the period on screen is shown.
+  const daily = result?.days === days ? result : null
+  const apps = daily?.apps || null
+  const asOf = daily?.asOf || ''
+  const failed = state === 'error' && failure?.days === days ? failure.message : ''
 
   useEffect(() => { if (connected) load() }, [connected, load])
 
@@ -120,8 +128,8 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
       const answer = body.sites_request || (body.status === 'granted' ? 'granted' : body.status)
       if (answer === 'granted') { setState('loading'); await load() }
       else setState(answer === 'pending' ? 'pending' : 'denied')
-    } catch (e) { setError(e.message); setState('error') }
-  }, [askKey, load])
+    } catch (e) { setFailure({ days, message: e.message }); setState('error') }
+  }, [askKey, load, days])
 
   useEffect(() => {
     clearInterval(pollRef.current)
@@ -221,11 +229,22 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
   const topApp = Number(apps?.[0]?.total_tokens) || 1
   const asOfText = asOf ? new Date(asOf).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''
 
+  const retry = () => { setState('loading'); load() }
+
   return (
     <div className="or-wrap is-wide">
-      <Head range={range} setRange={(r) => { setRange(r); setShowAll(false) }} onRefresh={() => { cache.clear(); setState('loading'); load() }} />
-      {state === 'error' && <div className="or-note is-bad"><Warning width={16} height={16} /> {error}</div>}
+      <Head range={range} setRange={(r) => { setRange(r); setShowAll(false) }} onRefresh={() => { cache.clear(); retry() }} />
+      {failed && (
+        <section className="or-card or-status" role="alert">
+          <div className="or-note is-bad"><Warning width={16} height={16} /> Couldn't load the rankings for the last {days} days. {failed}</div>
+          <div className="or-actions">
+            <button type="button" className="or-btn" onClick={retry}><ArrowRotateCw width={18} height={18} /> Try again</button>
+          </div>
+        </section>
+      )}
 
+      {/* A failed period with nothing read for it shows only the failure, never another period's rows. */}
+      {!(failed && !daily) && <>
       <section className="or-card or-rk-card" aria-labelledby="or-rk-models">
         <h2 id="or-rk-models">Top models</h2>
         <p>By tokens processed on OpenRouter over the last {days} days{ranked ? `: ${compact.format(ranked.total)} in all` : ''}. The change compares with the {days} days before.</p>
@@ -311,6 +330,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
           )}
         </section>
       </div>
+      </>}
 
       <p className="or-rk-source">
         Source: OpenRouter (<a className="or-link" href="https://openrouter.ai/rankings" target="_blank" rel="noopener noreferrer">openrouter.ai/rankings</a>){asOfText ? `, as of ${asOfText}` : ''}. Tokens are prompt plus completion tokens. Licensed CC BY 4.0.
