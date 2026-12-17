@@ -24,7 +24,10 @@ const KEY_REQUEST = {
 // A page that needs one more read asks for just that read, so allowing it
 // never widens what the key may do elsewhere (the vault asks the owner only
 // for the sites the app doesn't have yet). Inference stays in KEY_REQUEST.
-const readRequest = (reason, paths) => ({ ...KEY_REQUEST, reason, sites: [{ host: HOST, methods: ['GET'], paths }] })
+// These pages only show once the key is connected, so the ask names sites
+// only: the vault stores a request for more sites without the sending recipe,
+// and an ask that repeats the recipe while it waits is refused (409).
+const readRequest = (reason, paths) => ({ key: KEY, reason, sites: [{ host: HOST, methods: ['GET'], paths }] })
 const CATALOG_REQUEST = readRequest('Shows OpenRouter\'s model list with live prices. Read-only; nothing is spent.', ['/api/v1/models'])
 const RANKINGS_REQUEST = readRequest('Shows OpenRouter\'s public rankings of models and apps. Read-only; nothing is spent.', RANKING_PATHS)
 
