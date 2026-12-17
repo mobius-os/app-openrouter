@@ -50,7 +50,7 @@ export const RANKINGS_CSS = `
     border-top: 1px solid var(--border); }
   .or-rk-row:first-child { border-top: 0; }
   .or-rk-n { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
-  .or-rk-name { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 620; font-size: 15px; }
+  .or-rk-name { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 620; font-size: 15px; overflow-wrap: anywhere; }
   .or-rk-maker { color: var(--muted); font-weight: 450; font-size: 13px; }
   .or-rk-val { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .or-rk-val small { display: block; color: var(--muted); font-size: 12px; }
@@ -151,11 +151,17 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
     }
     return map
   }, [catalog])
+  // A ranked slug → `m`, the catalogue row it names exactly (or null), and
+  // `base`, the plain model's row. A variant with no exact row (`…:batch`)
+  // keeps its own slug and no picker state: the plain model is used only for
+  // the maker.
   const resolve = (slug) => {
-    const [base, variant] = slug.split(':')
-    const m = bySlug.get(slug) || bySlug.get(base)
-    if (!m) return null
-    return variant && bySlug.get(`${m.id.split(':')[0]}:${variant}`) || m
+    const [plainSlug, variant] = slug.split(':')
+    const base = bySlug.get(plainSlug) || null
+    const m = bySlug.get(slug)
+      || (variant ? base && bySlug.get(`${base.id.split(':')[0]}:${variant}`) : base)
+      || null
+    return { m, base: m || base }
   }
   const makerOf = (slug, m) => {
     const key = (m?.id || slug).split('/')[0].replace(/^~/, '')
@@ -173,8 +179,8 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
       if (r.model_permaslug !== 'other') into.set(r.model_permaslug, (into.get(r.model_permaslug) || 0) + n)
     }
     const models = [...now.entries()].map(([slug, n]) => {
-      const m = resolve(slug)
-      return { slug, n, before: before.get(slug) || 0, m, maker: makerOf(slug, m) }
+      const { m, base } = resolve(slug)
+      return { slug, n, before: before.get(slug) || 0, m, maker: makerOf(slug, base) }
     }).sort((a, b) => b.n - a.n)
     const makers = new Map()
     for (const x of models) {
