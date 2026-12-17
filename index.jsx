@@ -1,0 +1,465 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { entryFromCatalog, entryFromRegistry, MAX_MODELS, ModelsPage, MODELS_CSS } from './Models.jsx'
+import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
+import manifest from './mobius.json'
+
+// The vault key Möbius's model relay sends to OpenRouter. It must match
+// `model_provider.secret_name` in mobius.json.
+const KEY = 'openrouter'
+const HOST = 'openrouter.ai'
+const KEY_REQUEST = {
+  key: KEY,
+  reason: 'Sends your Möbius chats to the OpenRouter models you pick, and shows this key\'s spending, model prices and OpenRouter\'s public rankings.',
+  sites: [
+    // What the model relay calls: without it the models stay unavailable.
+    { host: HOST, methods: ['POST'], paths: ['/api/v1/responses'] },
+    // What this screen reads: the key's spending and live model prices.
+    { host: HOST, methods: ['GET'], paths: ['/api/v1/key', '/api/v1/models'] },
+    // The Rankings page: OpenRouter's public usage rankings (its Data API).
+    { host: HOST, methods: ['GET'], paths: RANKING_PATHS },
+  ],
+  inject: { type: 'header', name: 'Authorization', prefix: 'Bearer ' },
+}
+// A page that needs one more read asks for just that read, so allowing it
+// never widens what the key may do elsewhere (the vault asks the owner only
+// for the sites the app doesn't have yet). Inference stays in KEY_REQUEST.
+// These pages only show once the key is connected, so the ask names sites
+// only: the vault stores a request for more sites without the sending recipe,
+// and an ask that repeats the recipe while it waits is refused (409).
+const readRequest = (reason, paths) => ({ key: KEY, reason, sites: [{ host: HOST, methods: ['GET'], paths }] })
+const CATALOG_REQUEST = readRequest('Shows OpenRouter\'s model list with live prices. Read-only; nothing is spent.', ['/api/v1/models'])
+const RANKINGS_REQUEST = readRequest('Shows OpenRouter\'s public rankings of models and apps. Read-only; nothing is spent.', RANKING_PATHS)
+
+// The file Möbius reads the owner's pick from: `model_provider.chosen_models`
+// in mobius.json. Its shape and rules are the manifest's own model list
+// (MODEL-PROVIDERS.md, Owner-chosen models); an invalid file is ignored there.
+// Without that declaration Möbius offers only the manifest's models, so the
+// picker controls stay hidden and the pages only browse.
+const CHOSEN_FILE = manifest.model_provider?.chosen_models
+const CAN_PICK = Boolean(CHOSEN_FILE)
+
+// The window's pages, in menu order: a side menu on wide windows, and below
+// 980px one segmented bar of views under the header.
+const PAGES = [
+  { id: 'home', label: 'Home', Icon: Home },
+  { id: 'models', label: 'Models', Icon: Cube },
+  { id: 'rankings', label: 'Rankings', Icon: TrophyTop },
+]
+
+const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
+
+const CSS = `
+  * { box-sizing: border-box; }
+  .or-root { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); }
+  .or-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .or-header { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: max(14px, env(safe-area-inset-top)) 36px 14px; }
+  .or-header::after { content: ''; position: absolute; left: 44px; right: 44px; bottom: 0; height: 1px; background: var(--border); }
+  .or-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .or-brand-name { font-size: 16px; font-weight: 650; letter-spacing: -.015em; white-space: nowrap; }
+  .or-logo { width: 34px; height: 34px; flex: none; }
+  .or-conn { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .or-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    gap: 28px; padding-left: 44px; }
+  .or-main { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 22px 44px 48px 0; container: or-main / inline-size; }
+  .or-rail { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 22px 2px 20px; }
+  .or-rail-views { display: flex; flex-direction: column; gap: 2px; }
+  .or-rail-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px;
+    border: 0; border-radius: 10px; background: none; color: var(--text); font: 500 16px var(--font); text-align: left; cursor: pointer; text-decoration: none; }
+  @media (hover: hover) { .or-rail-item:hover { background: var(--surface-2); } }
+  .or-rail-item[aria-current] { background: var(--sel-fill, var(--surface-2)); font-weight: 650; }
+  .or-rail-item svg { color: var(--muted); flex: none; }
+  .or-rail-item[aria-current] svg { color: var(--text); }
+  .or-rail-item:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: -2px; }
+  .or-rail-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .or-rail-total { flex: none; padding-right: 7px; color: var(--muted); font: 500 14px/22px var(--font); font-variant-numeric: tabular-nums; }
+  .or-rail-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+  .or-rail-foot .or-rail-item { font-size: 14px; color: var(--muted); }
+  .or-seg-bar { display: none; position: sticky; top: 0; z-index: 5; margin: 0 0 12px; padding: 8px 0 6px; background: var(--bg); }
+  .or-seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .or-seg button { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 6px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: 600 14px var(--font); cursor: pointer; }
+  .or-seg button[aria-pressed="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
+  .or-seg button:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: -2px; }
+  @media (max-width: 980px) {
+    .or-layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
+    .or-main { padding: 0 18px 48px; }
+    .or-rail { display: none; }
+    .or-seg-bar { display: block; }
+    .or-header { padding: max(12px, env(safe-area-inset-top)) 18px 10px; }
+    .or-header::after { left: 18px; right: 18px; }
+  }
+  @media (max-width: 480px) { .or-conn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); } }
+
+  .or-wrap { max-width: 760px; display: grid; gap: 18px; }
+  .or-wrap.is-wide { max-width: 1120px; }
+  .or-page-head h1 { font-size: 22px; margin: 4px 0 6px; font-weight: 650; letter-spacing: -.01em; }
+  .or-page-head p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
+  .or-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
+  .or-status { display: grid; gap: 14px; }
+  .or-status-top { display: flex; align-items: center; gap: 12px; }
+  .or-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--muted); }
+  .or-dot.is-on { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 20%, transparent); }
+  .or-dot.is-wait { background: var(--warning); animation: or-pulse 1.6s ease-in-out infinite; }
+  .or-dot.is-bad { background: var(--danger); }
+  .or-conn .or-dot { width: 9px; height: 9px; box-shadow: none; }
+  @keyframes or-pulse { 50% { opacity: 0.35; } }
+  .or-status-title { font-weight: 650; font-size: 17px; }
+  .or-status-sub { color: var(--muted); font-size: 14px; line-height: 1.45; margin-top: 2px; }
+  .or-steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+  .or-steps li + li { margin-top: 4px; }
+  .or-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .or-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .or-btn { min-height: 44px; padding: 0 18px; border-radius: 12px; font: inherit; font-weight: 650; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    background: var(--btn-fill, var(--surface-2)); border: 1px solid var(--btn-edge, var(--border)); color: var(--text); text-decoration: none; }
+  .or-btn:hover { background: var(--btn-fill-hover, var(--surface-2)); }
+  .or-btn.is-strong { background: var(--strong-fill, var(--text)); color: var(--strong-fg, var(--bg)); border-color: transparent; }
+  .or-btn.is-ghost { background: transparent; font-weight: 550; }
+  .or-btn:disabled { opacity: 0.55; cursor: default; }
+  .or-btn:focus-visible, .or-link:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: 2px; }
+  .or-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .or-stat { background: var(--surface-2); border-radius: 12px; padding: 12px 14px; }
+  .or-stat-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .or-stat-value { font-size: 20px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .or-note { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--muted); line-height: 1.45; }
+  .or-note svg { flex: none; margin-top: 2px; }
+  .or-note.is-bad { color: var(--danger-text); }
+  .or-foot { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 2px; }
+  .or-chip { min-height: 36px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    background: transparent; border: 1px solid var(--border); color: var(--text); white-space: nowrap; }
+  .or-chip:hover { background: var(--surface-2); }
+  .or-chip:disabled { opacity: 0.5; cursor: default; }
+  .or-chip:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: 2px; }
+  .or-search { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 0 6px 0 12px; }
+  .or-search:focus-within { border-color: var(--focus-edge, var(--accent)); }
+  .or-search > svg { color: var(--muted); flex: none; }
+  .or-search input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; outline: none; }
+  /* --muted on --surface-2 is ~4.45:1 in the light defaults; a little --text clears 4.5:1 in both modes. */
+  .or-search input::placeholder { color: color-mix(in srgb, var(--muted) 85%, var(--text)); opacity: 1; }
+  .or-search input::-webkit-search-cancel-button { display: none; }
+  .or-search-clear { width: 36px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+  .or-search-clear:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); }
+  @media (prefers-reduced-motion: reduce) { .or-dot.is-wait { animation: none; } }
+`
+
+function Logo() {
+  return (
+    // OpenRouter's own glyph (openrouter.ai/brand/v2) in its lime on a navy
+    // rounded tile, matching icon.png in every theme: brand identity, not chrome.
+    <svg className="or-logo" viewBox="-90.9 -144.65 583 583" role="img" aria-label="OpenRouter logo">
+      <rect x="-90.9" y="-144.65" width="583" height="583" rx="127.5" fill="#252140" />
+      <path fill="#C8FF00" d="M303.9475,17.19926c42.79734,0,77.48933,34.69327,77.48933,77.48933s-34.69199,77.48933-77.48933,77.48933l76.86166,76.86244c9.76367,9.76313,2.84903,26.45667-10.95697,26.45667h-220.88335c-71.32686,0-129.14889-57.82202-129.14889-129.14889S77.64197,17.19926,148.96884,17.19926h154.97866ZM148.96884,68.85881c-42.79607,0-77.48933,34.69327-77.48933,77.48933s34.69327,77.48933,77.48933,77.48933,77.48933-34.69327,77.48933-77.48933-34.69327-77.48933-77.48933-77.48933Z" />
+    </svg>
+  )
+}
+
+export default function App({ appId, token }) {
+  const auth = { Authorization: `Bearer ${token}` }
+  const [page, setPage] = useState('home')
+  const mainRef = useRef(null)
+  const go = useCallback((id) => { setPage(id); mainRef.current?.scrollTo?.(0, 0) }, [])
+  const [models, setModels] = useState(null)      // this provider's rows from Möbius's model list
+  const [defaultModel, setDefaultModel] = useState(null)
+  const [modelsError, setModelsError] = useState('')
+  // The key as the vault and OpenRouter see it: checking | none | rejected | ok,
+  // or failed when the check itself could not finish (keyError says why).
+  const [keyState, setKeyState] = useState('checking')
+  const [keyError, setKeyError] = useState('')
+  const [request, setRequest] = useState(null)     // last vault answer: granted | pending | denied | paused
+  const [busy, setBusy] = useState(false)
+  const [account, setAccount] = useState(null)
+  const [error, setError] = useState('')
+  const pollRef = useRef(null)
+  const [catalog, setCatalog] = useState([])        // OpenRouter's live catalogue
+  // refused: the vault won't let this app read the catalogue (a missing
+  // site, not a passing failure); catalogAsk is the state of the app's ask.
+  const [catalogState, setCatalogState] = useState('idle')   // idle | loading | ok | error | refused
+  const [catalogError, setCatalogError] = useState('')
+  const [catalogAsk, setCatalogAsk] = useState('')          // '' | pending | denied | paused
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const store = window.mobius?.storage
+
+  const providerId = `app-${appId}`
+  const connected = keyState === 'ok'
+
+  // Möbius's model list says which models this app adds (its `available`
+  // flag tracks the engine, not the key), so the UI never copies the list.
+  // Each read below keeps its own outcome, so one failure never holds up
+  // another and every failure is shown where it appears, with a retry.
+  const loadModels = useCallback(async () => {
+    try {
+      const res = await fetch('/api/models', { headers: auth })
+      if (!res.ok) throw new Error(`Möbius answered ${res.status}`)
+      const data = await res.json()
+      setModels(data.providers?.[providerId] || [])
+      setDefaultModel(data.defaults?.[providerId] || null)
+      setModelsError('')
+    } catch (e) { setModelsError(e.message) }
+  }, [providerId, token])
+
+  // Borrowing the key for OpenRouter's own key details is the connection
+  // check: the vault refuses until the owner allows the key, and OpenRouter
+  // answers 401 for a key it does not accept.
+  const checkKey = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/key`, { headers: auth })
+      if (res.headers.get('X-Vault-Denied')) { setKeyState('none'); setAccount(null); return false }
+      if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
+      if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
+      setAccount((await res.json()).data || null)
+      setKeyState('ok'); setKeyError('')
+      return true
+    } catch (e) {
+      setKeyState('failed'); setKeyError(e.message); setAccount(null)
+      return false
+    }
+  }, [token])
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogState('loading')
+    try {
+      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth })
+      if (res.headers.get('X-Vault-Denied')) { setCatalogState('refused'); return }
+      if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
+      setCatalog((await res.json()).data || [])
+      setCatalogState('ok'); setCatalogError(''); setCatalogAsk('')
+    } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
+  }, [token])
+
+  const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
+
+  // Save the owner's pick, then wait for Möbius's registry (refreshed about
+  // once a second) to offer exactly that list.
+  const savePick = async (entries, nextDefault) => {
+    if (!store) { setError('This app can\'t save here: Möbius storage is unavailable.'); return }
+    setSaving(true); setError(''); setNotice('')
+    const wanted = entries ? entries.map((e) => e.id) : []
+    try {
+      if (entries === null) await store.remove(CHOSEN_FILE)
+      else await store.set(CHOSEN_FILE, { models: entries, default_model: wanted.includes(nextDefault) ? nextDefault : wanted[0] })
+      let matched = false
+      for (let attempt = 0; attempt < 6 && !matched; attempt++) {
+        await new Promise((r) => setTimeout(r, 700))
+        const res = await fetch('/api/models', { headers: auth })
+        if (!res.ok) throw new Error(`Möbius model list answered ${res.status}`)
+        const data = await res.json()
+        const rows = data.providers?.[providerId] || []
+        setModels(rows); setDefaultModel(data.defaults?.[providerId] || null)
+        matched = entries === null || (rows.length === wanted.length && rows.every((r, i) => r.id === wanted[i]))
+      }
+      if (!matched) setNotice('Saved, but Möbius is still showing its previous list. It may need a restart to pick up model choices, or one of these models is already offered elsewhere.')
+    } catch (e) { setError(`Couldn't save your models: ${e.message}`) }
+    setSaving(false)
+  }
+
+  const currentEntries = () => (models || []).map((row) => byId[row.id] ? entryFromCatalog(byId[row.id]) : entryFromRegistry(row))
+  const addModel = (m) => m && savePick([...currentEntries(), entryFromCatalog(m)], defaultModel)
+  const removeModel = (id) => savePick(currentEntries().filter((e) => e.id !== id), defaultModel === id ? null : defaultModel)
+  const makeDefault = (id) => savePick(currentEntries(), id)
+  const resetPick = () => savePick(null)
+  // Keeps the default (or the first model): Möbius needs at least one.
+  const removeAll = () => {
+    const keep = (models || []).some((m) => m.id === defaultModel) ? defaultModel : models?.[0]?.id
+    savePick(currentEntries().filter((e) => e.id === keep), keep)
+  }
+
+  // Ask the vault; asking again is also how the app checks the answer.
+  const ask = useCallback(async (keyRequest = KEY_REQUEST) => {
+    const res = await fetch('/api/keys/requests', {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(keyRequest),
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.detail || `Key request answered ${res.status}`)
+    setRequest(body.status)
+    return body
+  }, [token])
+
+  const refresh = useCallback(async () => {
+    setError('')
+    await Promise.all([
+      loadModels(),
+      (async () => { if (await checkKey()) { setRequest('granted'); await loadCatalog() } })(),
+    ])
+  }, [loadModels, checkKey, loadCatalog])
+
+  const checkAgain = async () => {
+    setBusy(true); setKeyState('checking')
+    await refresh()
+    setBusy(false)
+  }
+
+  useEffect(() => { refresh() }, [refresh])
+
+  // While the owner is answering the key card, re-check every few seconds.
+  useEffect(() => {
+    clearInterval(pollRef.current)
+    if (request !== 'pending') return
+    const tick = async () => {
+      if (window.mobius && window.mobius.visible === false) return
+      try {
+        if ((await ask()).status === 'granted') await refresh()
+      } catch (e) { setError(e.message) }
+    }
+    pollRef.current = setInterval(tick, 4000)
+    return () => clearInterval(pollRef.current)
+  }, [request, ask, refresh])
+
+  const askRankings = useCallback(() => ask(RANKINGS_REQUEST), [ask])
+
+  // Ask for the catalogue read alone; asking again is how the app learns the answer.
+  const allowCatalog = useCallback(async () => {
+    try {
+      const body = await ask(CATALOG_REQUEST)
+      const answer = body.sites_request || body.status
+      if (answer === 'granted') await loadCatalog()
+      else setCatalogAsk(answer)
+    } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
+  }, [ask, loadCatalog])
+
+  useEffect(() => {
+    if (catalogAsk !== 'pending') return
+    const id = setInterval(() => { if (window.mobius?.visible !== false) allowCatalog() }, 4000)
+    return () => clearInterval(id)
+  }, [catalogAsk, allowCatalog])
+
+  const connect = async () => {
+    setBusy(true); setError('')
+    try {
+      if ((await ask()).status === 'granted') await refresh()
+    } catch (e) { setError(e.message) }
+    setBusy(false)
+  }
+
+  let dot = '', title, sub
+  if (keyState === 'checking' && !error) { title = 'Checking your connection…'; sub = '' }
+  else if (keyState === 'failed') { dot = 'is-bad'; title = 'Couldn\'t check your connection'; sub = `${keyError}. Your key may be fine: check again in a moment.` }
+  else if (connected) { dot = 'is-on'; title = 'Connected'; sub = 'Pick an OpenRouter model from the model picker in any chat, or for helpers and background work in Settings.' }
+  else if (request === 'pending') { dot = 'is-wait'; title = 'Waiting for your key'; sub = 'Paste your OpenRouter key in the Möbius card and allow it. This screen updates by itself.' }
+  else if (keyState === 'rejected') { dot = 'is-bad'; title = 'OpenRouter rejected the key'; sub = 'The key may be deleted or disabled. Make a new one and replace it in Settings › Keys › openrouter.' }
+  else if (request === 'granted') { dot = 'is-wait'; title = 'Key allowed — checking it'; sub = 'If this stays, press Check again.' }
+  else if (request === 'denied') { dot = 'is-bad'; title = 'Not connected'; sub = 'The key request was declined. You can ask again whenever you like.' }
+  else if (request === 'paused') { dot = 'is-bad'; title = 'Paused'; sub = 'This app is switched off on the key\'s page in Settings › Keys. Switch it back on there.' }
+  else { title = 'Not connected'; sub = 'Connect an OpenRouter key to use these models in Möbius.' }
+
+  const counts = { models: models?.length ? models.length : null }
+  const noticeEl = notice ? <div className="or-note"><Warning width={16} height={16} /> {notice}</div> : null
+
+  return (
+    <div className="or-root">
+      <style>{CSS + MODELS_CSS + RANKINGS_CSS}</style>
+      <header className="or-header">
+        <div className="or-brand">
+          <Logo />
+          <span className="or-brand-name">OpenRouter</span>
+        </div>
+        <span className="or-conn" role="status">
+          <span className={`or-dot ${dot}`} aria-hidden="true" />
+          <span className="or-conn-word">{keyState === 'checking' && !error ? 'Checking…' : connected ? 'Connected' : keyState === 'failed' ? 'Not checked' : 'Not connected'}</span>
+        </span>
+      </header>
+      <div className="or-layout">
+        <aside className="or-rail">
+          <nav className="or-rail-views" aria-label="OpenRouter">
+            {PAGES.map(({ id, label, Icon }) => (
+              <button key={id} type="button" className="or-rail-item" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
+                <Icon width={18} height={18} aria-hidden="true" />
+                <span className="or-rail-label">{label}</span>
+                {counts[id] ? <span className="or-rail-total">{counts[id]}</span> : null}
+              </button>
+            ))}
+          </nav>
+          <div className="or-rail-foot">
+            <a className="or-rail-item" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">
+              <ArrowUpRight width={18} height={18} aria-hidden="true" /><span className="or-rail-label">Credits on OpenRouter</span>
+            </a>
+          </div>
+        </aside>
+        <main className="or-main" ref={mainRef}>
+          <div className="or-seg-bar">
+            <div className="or-seg" role="group" aria-label="OpenRouter views">
+              {PAGES.map(({ id, label, Icon }) => (
+                <button key={id} type="button" aria-pressed={page === id} onClick={() => go(id)}>
+                  <Icon width={20} height={20} aria-hidden="true" /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {page === 'rankings' ? (
+            <RankingsPage token={token} catalog={catalog} pickedIds={new Set((models || []).map((m) => m.id))} connected={connected}
+              canPick={CAN_PICK} full={(models?.length || 0) >= MAX_MODELS} saving={saving} onAdd={addModel} askKey={askRankings} onConnect={() => go('home')} />
+          ) : page === 'models' ? (
+            <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving}
+              modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
+              catalogAsk={catalogAsk} onAllowCatalog={allowCatalog}
+              notice={noticeEl} onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />
+          ) : (
+            <div className="or-wrap">
+              <header className="or-page-head">
+                <h1>Home</h1>
+                <p>One key, models from every major lab — right in your Möbius model picker.</p>
+              </header>
+
+              <section className="or-card or-status" aria-live="polite">
+                <div className="or-status-top">
+                  <span className={`or-dot ${dot}`} aria-hidden="true" />
+                  <div>
+                    <div className="or-status-title">{title}</div>
+                    {sub && <div className="or-status-sub">{sub}</div>}
+                  </div>
+                </div>
+
+                {!connected && keyState !== 'checking' && keyState !== 'failed' && (
+                  <ol className="or-steps">
+                    <li>Create a key on <a className="or-link" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">OpenRouter's Keys page</a>. A spending limit on the key is a good idea.</li>
+                    <li>Press <strong>Connect OpenRouter</strong> and paste the key into the Möbius card. It goes straight to your key vault; this app never sees it.</li>
+                  </ol>
+                )}
+
+                {connected && account && (
+                  <div className="or-stats">
+                    <div className="or-stat"><div className="or-stat-label">Spent with this key</div><div className="or-stat-value">{usd.format(account.usage || 0)}</div></div>
+                    <div className="or-stat"><div className="or-stat-label">Limit left</div><div className="or-stat-value">{account.limit == null ? 'No limit' : usd.format(account.limit_remaining ?? 0)}</div></div>
+                  </div>
+                )}
+
+                {error && <div className="or-note is-bad"><Warning width={16} height={16} /> {error}</div>}
+                {connected && catalogState === 'refused' && (
+                  <div className="or-note"><Warning width={16} height={16} />
+                    <span>Möbius isn't letting this app read OpenRouter's model list yet. <button type="button" className="or-more" onClick={() => go('models')}>Allow it on Models</button></span>
+                  </div>
+                )}
+
+                <div className="or-actions">
+                  {keyState === 'failed' && (
+                    <button className="or-btn is-strong" onClick={checkAgain} disabled={busy}><ArrowRotateCw width={18} height={18} /> Check again</button>
+                  )}
+                  {!connected && keyState !== 'failed' && (
+                    <button className="or-btn is-strong" onClick={connect} disabled={busy || keyState === 'checking' || request === 'pending'}>
+                      {request === 'pending' ? <Clock width={18} height={18} /> : <Key width={18} height={18} />}
+                      {request === 'pending' ? 'Waiting for the key…' : request === 'granted' ? 'Check again' : 'Connect OpenRouter'}
+                    </button>
+                  )}
+                  {connected && (
+                    <button className="or-btn" onClick={refresh}><ArrowRotateCw width={18} height={18} /> Refresh</button>
+                  )}
+                  <a className="or-btn is-ghost" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">
+                    Credits on OpenRouter <ArrowUpRight width={16} height={16} />
+                  </a>
+                </div>
+              </section>
+
+
+              <p className="or-foot">
+                You pay OpenRouter directly; Möbius doesn't record costs for these models. Each chat you run on them is sent to
+                OpenRouter and the model's provider. Prices come live from OpenRouter once you're connected.
+              </p>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}
