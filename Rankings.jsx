@@ -114,6 +114,10 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
       setFailure({ days, message: e.message }); setState('error')
     }
   }, [days, token])
+  // An answer that arrives after an await (the owner allowing the rankings)
+  // reads the period on screen then, never the one it started on.
+  const current = useRef({ load, days })
+  current.current = { load, days }
   // Only what was read for the period on screen is shown.
   const daily = result?.days === days ? result : null
   const apps = daily?.apps || null
@@ -128,10 +132,10 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
     try {
       const body = await askKey()
       const answer = body.sites_request || (body.status === 'granted' ? 'granted' : body.status)
-      if (answer === 'granted') { setState('loading'); await load() }
+      if (answer === 'granted') { setState('loading'); await current.current.load() }
       else setState(answer === 'pending' ? 'pending' : 'denied')
-    } catch (e) { setFailure({ days, message: e.message }); setState('error') }
-  }, [askKey, load, days])
+    } catch (e) { setFailure({ days: current.current.days, message: e.message }); setState('error') }
+  }, [askKey])
 
   useEffect(() => {
     clearInterval(pollRef.current)
