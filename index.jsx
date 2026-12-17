@@ -152,14 +152,19 @@ export default function App({ appId, token }) {
   const go = useCallback((id) => { setPage(id); mainRef.current?.scrollTo?.(0, 0) }, [])
   const [models, setModels] = useState(null)      // this provider's rows from Möbius's model list
   const [defaultModel, setDefaultModel] = useState(null)
-  // The key as the vault and OpenRouter see it: checking | none | rejected | ok
+  const [modelsError, setModelsError] = useState('')
+  // The key as the vault and OpenRouter see it: checking | none | rejected | ok,
+  // or failed when the check itself could not finish (keyError says why).
   const [keyState, setKeyState] = useState('checking')
+  const [keyError, setKeyError] = useState('')
   const [request, setRequest] = useState(null)     // last vault answer: granted | pending | denied | paused
   const [busy, setBusy] = useState(false)
   const [account, setAccount] = useState(null)
   const [error, setError] = useState('')
   const pollRef = useRef(null)
   const [catalog, setCatalog] = useState([])        // OpenRouter's live catalogue
+  const [catalogState, setCatalogState] = useState('idle')   // idle | loading | ok | error
+  const [catalogError, setCatalogError] = useState('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const store = window.mobius?.storage
@@ -169,31 +174,46 @@ export default function App({ appId, token }) {
 
   // Möbius's model list says which models this app adds (its `available`
   // flag tracks the engine, not the key), so the UI never copies the list.
+  // Each read below keeps its own outcome, so one failure never holds up
+  // another and every failure is shown where it appears, with a retry.
   const loadModels = useCallback(async () => {
-    const res = await fetch('/api/models', { headers: auth })
-    if (!res.ok) throw new Error(`Möbius model list answered ${res.status}`)
-    const data = await res.json()
-    setModels(data.providers?.[providerId] || [])
-    setDefaultModel(data.defaults?.[providerId] || null)
+    try {
+      const res = await fetch('/api/models', { headers: auth })
+      if (!res.ok) throw new Error(`Möbius answered ${res.status}`)
+      const data = await res.json()
+      setModels(data.providers?.[providerId] || [])
+      setDefaultModel(data.defaults?.[providerId] || null)
+      setModelsError('')
+    } catch (e) { setModelsError(e.message) }
   }, [providerId, token])
 
   // Borrowing the key for OpenRouter's own key details is the connection
   // check: the vault refuses until the owner allows the key, and OpenRouter
   // answers 401 for a key it does not accept.
   const checkKey = useCallback(async () => {
-    const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/key`, { headers: auth })
-    if (res.headers.get('X-Vault-Denied')) { setKeyState('none'); setAccount(null); return false }
-    if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
-    if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
-    setAccount((await res.json()).data || null)
-    setKeyState('ok')
-    return true
+    try {
+      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/key`, { headers: auth })
+      if (res.headers.get('X-Vault-Denied')) { setKeyState('none'); setAccount(null); return false }
+      if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
+      if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
+      setAccount((await res.json()).data || null)
+      setKeyState('ok'); setKeyError('')
+      return true
+    } catch (e) {
+      setKeyState('failed'); setKeyError(e.message); setAccount(null)
+      return false
+    }
   }, [token])
 
   const loadCatalog = useCallback(async () => {
-    const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth })
-    if (!res.ok || res.headers.get('X-Vault-Denied')) return
-    setCatalog((await res.json()).data || [])
+    setCatalogState('loading')
+    try {
+      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth })
+      if (res.headers.get('X-Vault-Denied')) throw new Error('Möbius didn\'t allow the key to read the model list.')
+      if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
+      setCatalog((await res.json()).data || [])
+      setCatalogState('ok'); setCatalogError('')
+    } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
   }, [token])
 
   const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
@@ -246,11 +266,17 @@ export default function App({ appId, token }) {
 
   const refresh = useCallback(async () => {
     setError('')
-    try {
-      await loadModels()
-      if (await checkKey()) { setRequest('granted'); await loadCatalog() }
-    } catch (e) { setError(e.message) }
+    await Promise.all([
+      loadModels(),
+      (async () => { if (await checkKey()) { setRequest('granted'); await loadCatalog() } })(),
+    ])
   }, [loadModels, checkKey, loadCatalog])
+
+  const checkAgain = async () => {
+    setBusy(true); setKeyState('checking')
+    await refresh()
+    setBusy(false)
+  }
 
   useEffect(() => { refresh() }, [refresh])
 
@@ -278,6 +304,7 @@ export default function App({ appId, token }) {
 
   let dot = '', title, sub
   if (keyState === 'checking' && !error) { title = 'Checking your connection…'; sub = '' }
+  else if (keyState === 'failed') { dot = 'is-bad'; title = 'Couldn\'t check your connection'; sub = `${keyError}. Your key may be fine: check again in a moment.` }
   else if (connected) { dot = 'is-on'; title = 'Connected'; sub = 'Pick an OpenRouter model from the model picker in any chat, or for helpers and background work in Settings.' }
   else if (request === 'pending') { dot = 'is-wait'; title = 'Waiting for your key'; sub = 'Paste your OpenRouter key in the Möbius card and allow it. This screen updates by itself.' }
   else if (keyState === 'rejected') { dot = 'is-bad'; title = 'OpenRouter rejected the key'; sub = 'The key may be deleted or disabled. Make a new one and replace it in Settings › Keys › openrouter.' }
@@ -299,7 +326,7 @@ export default function App({ appId, token }) {
         </div>
         <span className="or-conn" role="status">
           <span className={`or-dot ${dot}`} aria-hidden="true" />
-          <span className="or-conn-word">{keyState === 'checking' && !error ? 'Checking…' : connected ? 'Connected' : 'Not connected'}</span>
+          <span className="or-conn-word">{keyState === 'checking' && !error ? 'Checking…' : connected ? 'Connected' : keyState === 'failed' ? 'Not checked' : 'Not connected'}</span>
         </span>
       </header>
       <div className="or-layout">
@@ -335,6 +362,7 @@ export default function App({ appId, token }) {
               canPick={CAN_PICK} full={(models?.length || 0) >= MAX_MODELS} saving={saving} onAdd={addModel} askKey={ask} onConnect={() => go('home')} />
           ) : page === 'models' ? (
             <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving}
+              modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
               notice={noticeEl} onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />
           ) : (
             <div className="or-wrap">
@@ -352,7 +380,7 @@ export default function App({ appId, token }) {
                   </div>
                 </div>
 
-                {!connected && keyState !== 'checking' && (
+                {!connected && keyState !== 'checking' && keyState !== 'failed' && (
                   <ol className="or-steps">
                     <li>Create a key on <a className="or-link" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">OpenRouter's Keys page</a>. A spending limit on the key is a good idea.</li>
                     <li>Press <strong>Connect OpenRouter</strong> and paste the key into the Möbius card. It goes straight to your key vault; this app never sees it.</li>
@@ -369,7 +397,10 @@ export default function App({ appId, token }) {
                 {error && <div className="or-note is-bad"><Warning width={16} height={16} /> {error}</div>}
 
                 <div className="or-actions">
-                  {!connected && (
+                  {keyState === 'failed' && (
+                    <button className="or-btn is-strong" onClick={checkAgain} disabled={busy}><ArrowRotateCw width={18} height={18} /> Check again</button>
+                  )}
+                  {!connected && keyState !== 'failed' && (
                     <button className="or-btn is-strong" onClick={connect} disabled={busy || keyState === 'checking' || request === 'pending'}>
                       {request === 'pending' ? <Clock width={18} height={18} /> : <Key width={18} height={18} />}
                       {request === 'pending' ? 'Waiting for the key…' : request === 'granted' ? 'Check again' : 'Connect OpenRouter'}

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Filter, Plus, Search, Star, StarFilled, Trash, Undo, X } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowRotateCw, Check, ChevronDown, Filter, Plus, Search, Star, StarFilled, Trash, Undo, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
 
 // Shared model helpers: index.jsx uses them to save the owner's pick.
 
@@ -242,6 +242,16 @@ function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
 
 const sameFilters = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
+// A read that failed, where its content would be, with a way to try again.
+function Failed({ message, onRetry }) {
+  return (
+    <div className="or-empty" role="alert">
+      <div className="or-note is-bad"><Warning width={16} height={16} aria-hidden="true" /> {message}</div>
+      <button type="button" className="or-btn" onClick={onRetry}><ArrowRotateCw width={18} height={18} /> Try again</button>
+    </div>
+  )
+}
+
 // The filter pop-up. Filters apply as they change; the footer shows the result.
 function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers, shown }) {
   const ref = useRef(null)
@@ -319,7 +329,8 @@ function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers,
   )
 }
 
-export function ModelsPage({ catalog, models, defaultModel, connected, canPick, saving, notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
+export function ModelsPage({ catalog, models, defaultModel, connected, canPick, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
+  notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
   const [sort, setSort] = useState('newest')
@@ -441,9 +452,9 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
         <div className="or-section-head">
           <button type="button" id="or-mine-h" className="or-section-title" aria-expanded={mineOpen} aria-controls="or-mine" onClick={() => setMineOpen((v) => !v)}>
             <ChevronDown width={18} height={18} aria-hidden="true" /> My models
-            <span className="or-tab-n">{tokenKey ? `${mine.length} of ${picked.length}` : canPick ? `${picked.length} of ${MAX_MODELS}` : picked.length}</span>
+            {models && <span className="or-tab-n">{tokenKey ? `${mine.length} of ${picked.length}` : canPick ? `${picked.length} of ${MAX_MODELS}` : picked.length}</span>}
           </button>
-          {connected && canPick && (
+          {connected && canPick && models && (
             <div className="or-actions">
               <button type="button" className="or-btn is-ghost" onClick={onReset} disabled={saving}>
                 <Undo width={18} height={18} /> Use recommended list
@@ -456,7 +467,10 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
         </div>
         {mineOpen && (
           <div id="or-mine" className="or-cards">
-            {mine.length ? mine.map((c) => card(c, true))
+            {modelsError && <Failed message={`Couldn't read your Möbius model list. ${modelsError}`} onRetry={onRetryModels} />}
+            {!models ? (!modelsError && <div className="or-empty" role="status">Loading your models…</div>)
+              : !picked.length ? <div className="or-empty">No OpenRouter models are in your Möbius model picker.</div>
+              : mine.length ? mine.map((c) => card(c, true))
               : <div className="or-empty">None of your models match.</div>}
           </div>
         )}
@@ -483,8 +497,15 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
             <div>Connect your OpenRouter key to search all of OpenRouter's models.</div>
             <button type="button" className="or-btn is-strong" onClick={onConnect}>Go to connection</button>
           </div>
+        ) : catalogState === 'error' ? (
+          <Failed message={`Couldn't load OpenRouter's models. ${catalogError}`} onRetry={onRetryCatalog} />
+        ) : catalogState !== 'ok' ? (
+          <div className="or-empty" role="status">Loading OpenRouter's models…</div>
         ) : !catalog.length ? (
-          <div className="or-empty">Loading OpenRouter's models…</div>
+          <div className="or-empty">
+            <div>OpenRouter listed no models.</div>
+            <button type="button" className="or-btn" onClick={onRetryCatalog}><ArrowRotateCw width={18} height={18} /> Try again</button>
+          </div>
         ) : !others.length ? (
           <div className="or-empty">
             <div>No models match{query ? ` “${query.trim()}”` : ''}{active.length ? ' with these filters' : ''}.</div>
