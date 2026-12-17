@@ -68,7 +68,9 @@ export const RANKINGS_CSS = `
 `
 
 function Change({ now, before }) {
-  if (!before) return <small className="or-rk-new">new</small>
+  // The dataset names only each day's top 50 models, so no earlier rows means
+  // the model wasn't in the top 50 then, not that it had no usage.
+  if (!before) return <small className="or-rk-new" aria-label="not in the daily top 50 in the period before">new in top 50</small>
   const c = (now - before) / before
   if (Math.abs(c) < 0.005) return <small>no change</small>
   // Past +900% a multiple reads better than a five-digit percentage.
@@ -247,7 +249,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
       {!(failed && !daily) && <>
       <section className="or-card or-rk-card" aria-labelledby="or-rk-models">
         <h2 id="or-rk-models">Top models</h2>
-        <p>By tokens processed on OpenRouter over the last {days} days{ranked ? `: ${compact.format(ranked.total)} in all` : ''}. The change compares with the {days} days before.</p>
+        <p>By tokens processed on OpenRouter over the last {days} days{ranked ? `: ${compact.format(ranked.total)} in all` : ''}. OpenRouter names only each day's top 50 models, so each model counts the days it was in the top 50, and the change compares those days with the {days} days before.</p>
         {!ranked ? <div className="or-rk-skel" aria-label="Loading rankings" /> : (
           <>
             <ol className="or-rk-list">
@@ -287,7 +289,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
       <div className="or-rk-grid">
         <section className="or-card or-rk-card" aria-labelledby="or-rk-makers">
           <h2 id="or-rk-makers">Market share</h2>
-          <p>Each maker's share of all tokens over the last {days} days.</p>
+          <p>Each maker's share of all tokens over the last {days} days, from its models' days in the daily top 50. Tokens outside the top 50 are under Other models and aren't credited to a maker, so a maker's full share can be higher.</p>
           {!ranked ? <div className="or-rk-skel" aria-label="Loading market share" /> : (
             <ol className="or-rk-list">
               {ranked.makers.slice(0, 10).map((mk, i) => (
