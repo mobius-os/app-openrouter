@@ -21,6 +21,11 @@ const KEY_REQUEST = {
   ],
   inject: { type: 'header', name: 'Authorization', prefix: 'Bearer ' },
 }
+// A page that needs one more read asks for just that read, so allowing it
+// never widens what the key may do elsewhere (the vault asks the owner only
+// for the sites the app doesn't have yet). Inference stays in KEY_REQUEST.
+const readRequest = (reason, paths) => ({ ...KEY_REQUEST, reason, sites: [{ host: HOST, methods: ['GET'], paths }] })
+const RANKINGS_REQUEST = readRequest('Shows OpenRouter\'s public rankings of models and apps. Read-only; nothing is spent.', RANKING_PATHS)
 
 // The file Möbius reads the owner's pick from: `model_provider.chosen_models`
 // in mobius.json. Its shape and rules are the manifest's own model list
@@ -254,9 +259,9 @@ export default function App({ appId, token }) {
   }
 
   // Ask the vault; asking again is also how the app checks the answer.
-  const ask = useCallback(async () => {
+  const ask = useCallback(async (keyRequest = KEY_REQUEST) => {
     const res = await fetch('/api/keys/requests', {
-      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(KEY_REQUEST),
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(keyRequest),
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(body.detail || `Key request answered ${res.status}`)
@@ -293,6 +298,8 @@ export default function App({ appId, token }) {
     pollRef.current = setInterval(tick, 4000)
     return () => clearInterval(pollRef.current)
   }, [request, ask, refresh])
+
+  const askRankings = useCallback(() => ask(RANKINGS_REQUEST), [ask])
 
   const connect = async () => {
     setBusy(true); setError('')
@@ -359,7 +366,7 @@ export default function App({ appId, token }) {
 
           {page === 'rankings' ? (
             <RankingsPage token={token} catalog={catalog} pickedIds={new Set((models || []).map((m) => m.id))} connected={connected}
-              canPick={CAN_PICK} full={(models?.length || 0) >= MAX_MODELS} saving={saving} onAdd={addModel} askKey={ask} onConnect={() => go('home')} />
+              canPick={CAN_PICK} full={(models?.length || 0) >= MAX_MODELS} saving={saving} onAdd={addModel} askKey={askRankings} onConnect={() => go('home')} />
           ) : page === 'models' ? (
             <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving}
               modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
