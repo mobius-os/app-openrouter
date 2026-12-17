@@ -126,6 +126,8 @@ const CSS = `
   .or-search:focus-within { border-color: var(--focus-edge, var(--accent)); }
   .or-search > svg { color: var(--muted); flex: none; }
   .or-search input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; outline: none; }
+  /* --muted on --surface-2 is ~4.45:1 in the light defaults; a little --text clears 4.5:1 in both modes. */
+  .or-search input::placeholder { color: color-mix(in srgb, var(--muted) 85%, var(--text)); opacity: 1; }
   .or-search input::-webkit-search-cancel-button { display: none; }
   .or-search-clear { width: 36px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
   .or-search-clear:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); }
