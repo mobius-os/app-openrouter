@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRotateCw, Check, ChevronDown, Filter, Plus, Search, Star, StarFilled, Trash, Undo, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowRotateCw, Check, ChevronDown, Clock, Key, Filter, Plus, Search, Star, StarFilled, Trash, Undo, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
 
 // Shared model helpers: index.jsx uses them to save the owner's pick.
 
@@ -242,6 +242,25 @@ function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
 
 const sameFilters = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
+// The vault refuses the catalogue read: retrying can't help, so ask the owner
+// for that one read (or point to where they allow it themselves).
+function CatalogRefused({ ask, onAllow }) {
+  const pending = ask === 'pending'
+  return (
+    <div className="or-empty" role="status">
+      <div>{pending
+        ? 'Allow the model list in the Möbius card. This list updates by itself.'
+        : ask === 'denied' ? 'The request to read OpenRouter\'s model list was declined.'
+        : 'Möbius isn\'t letting this app read OpenRouter\'s model list yet. It\'s a read-only list; nothing is spent.'}</div>
+      <button type="button" className="or-btn is-strong" onClick={onAllow} disabled={pending}>
+        {pending ? <Clock width={18} height={18} /> : <Key width={18} height={18} />}
+        {pending ? 'Waiting for your OK…' : ask === 'denied' ? 'Ask again' : 'Allow the model list'}
+      </button>
+      <div className="or-foot">You can also allow it in Settings › Keys › openrouter, under Used by.</div>
+    </div>
+  )
+}
+
 // A read that failed, where its content would be, with a way to try again.
 function Failed({ message, onRetry }) {
   return (
@@ -330,7 +349,7 @@ function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers,
 }
 
 export function ModelsPage({ catalog, models, defaultModel, connected, canPick, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
-  notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
+  catalogAsk, onAllowCatalog, notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
   const [sort, setSort] = useState('newest')
@@ -497,6 +516,8 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
             <div>Connect your OpenRouter key to search all of OpenRouter's models.</div>
             <button type="button" className="or-btn is-strong" onClick={onConnect}>Go to connection</button>
           </div>
+        ) : catalogState === 'refused' ? (
+          <CatalogRefused ask={catalogAsk} onAllow={onAllowCatalog} />
         ) : catalogState === 'error' ? (
           <Failed message={`Couldn't load OpenRouter's models. ${catalogError}`} onRetry={onRetryCatalog} />
         ) : catalogState !== 'ok' ? (

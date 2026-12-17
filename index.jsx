@@ -25,6 +25,7 @@ const KEY_REQUEST = {
 // never widens what the key may do elsewhere (the vault asks the owner only
 // for the sites the app doesn't have yet). Inference stays in KEY_REQUEST.
 const readRequest = (reason, paths) => ({ ...KEY_REQUEST, reason, sites: [{ host: HOST, methods: ['GET'], paths }] })
+const CATALOG_REQUEST = readRequest('Shows OpenRouter\'s model list with live prices. Read-only; nothing is spent.', ['/api/v1/models'])
 const RANKINGS_REQUEST = readRequest('Shows OpenRouter\'s public rankings of models and apps. Read-only; nothing is spent.', RANKING_PATHS)
 
 // The file Möbius reads the owner's pick from: `model_provider.chosen_models`
@@ -168,8 +169,11 @@ export default function App({ appId, token }) {
   const [error, setError] = useState('')
   const pollRef = useRef(null)
   const [catalog, setCatalog] = useState([])        // OpenRouter's live catalogue
-  const [catalogState, setCatalogState] = useState('idle')   // idle | loading | ok | error
+  // refused: the vault won't let this app read the catalogue (a missing
+  // site, not a passing failure); catalogAsk is the state of the app's ask.
+  const [catalogState, setCatalogState] = useState('idle')   // idle | loading | ok | error | refused
   const [catalogError, setCatalogError] = useState('')
+  const [catalogAsk, setCatalogAsk] = useState('')          // '' | pending | denied | paused
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const store = window.mobius?.storage
@@ -214,10 +218,10 @@ export default function App({ appId, token }) {
     setCatalogState('loading')
     try {
       const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth })
-      if (res.headers.get('X-Vault-Denied')) throw new Error('Möbius didn\'t allow the key to read the model list.')
+      if (res.headers.get('X-Vault-Denied')) { setCatalogState('refused'); return }
       if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
       setCatalog((await res.json()).data || [])
-      setCatalogState('ok'); setCatalogError('')
+      setCatalogState('ok'); setCatalogError(''); setCatalogAsk('')
     } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
   }, [token])
 
@@ -301,6 +305,22 @@ export default function App({ appId, token }) {
 
   const askRankings = useCallback(() => ask(RANKINGS_REQUEST), [ask])
 
+  // Ask for the catalogue read alone; asking again is how the app learns the answer.
+  const allowCatalog = useCallback(async () => {
+    try {
+      const body = await ask(CATALOG_REQUEST)
+      const answer = body.sites_request || body.status
+      if (answer === 'granted') await loadCatalog()
+      else setCatalogAsk(answer)
+    } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
+  }, [ask, loadCatalog])
+
+  useEffect(() => {
+    if (catalogAsk !== 'pending') return
+    const id = setInterval(() => { if (window.mobius?.visible !== false) allowCatalog() }, 4000)
+    return () => clearInterval(id)
+  }, [catalogAsk, allowCatalog])
+
   const connect = async () => {
     setBusy(true); setError('')
     try {
@@ -370,6 +390,7 @@ export default function App({ appId, token }) {
           ) : page === 'models' ? (
             <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving}
               modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
+              catalogAsk={catalogAsk} onAllowCatalog={allowCatalog}
               notice={noticeEl} onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />
           ) : (
             <div className="or-wrap">
@@ -402,6 +423,11 @@ export default function App({ appId, token }) {
                 )}
 
                 {error && <div className="or-note is-bad"><Warning width={16} height={16} /> {error}</div>}
+                {connected && catalogState === 'refused' && (
+                  <div className="or-note"><Warning width={16} height={16} />
+                    <span>Möbius isn't letting this app read OpenRouter's model list yet. <button type="button" className="or-more" onClick={() => go('models')}>Allow it on Models</button></span>
+                  </div>
+                )}
 
                 <div className="or-actions">
                   {keyState === 'failed' && (
