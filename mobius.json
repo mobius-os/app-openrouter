@@ -10,7 +10,7 @@
   "icon": "icon.png",
   "offline_capable": false,
   "permissions": {},
-  "source_files": ["Models.jsx", "Rankings.jsx"],
+  "source_files": ["Models.jsx", "Rankings.jsx", "mobius.json"],
   "model_provider": {
     "name": "OpenRouter",
     "protocol": "responses",
