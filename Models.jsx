@@ -53,14 +53,6 @@ export function entryFromCatalog(m) {
   return entry
 }
 
-// A row Möbius already offers, kept as it is when it is not in the catalogue.
-export function entryFromRegistry(row) {
-  const entry = { id: row.id, label: row.label }
-  if (row.effort_levels?.length) entry.effort_levels = row.effort_levels
-  if (row.context_window) entry.context_window = row.context_window
-  return entry
-}
-
 // "~google/…" ids are OpenRouter's always-latest aliases of the same maker.
 const makerKey = (id) => id.split('/')[0].replace(/^~/, '')
 const makerName = (m) => MAKERS[makerKey(m.id)] || (/^[^:]{1,40}:/.test(m.name || '') ? m.name.split(':')[0].trim() : makerKey(m.id))
@@ -363,7 +355,7 @@ function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers,
 }
 
 export function ModelsPage({ catalog, models, defaultModel, connected, canPick, canReset, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
-  catalogAsk, onAllowCatalog, notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
+  catalogAsk, onAllowCatalog, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
   const [sort, setSort] = useState('newest')
@@ -464,7 +456,6 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
           ? `Your Möbius model picker holds up to ${MAX_MODELS} OpenRouter models. Search the catalogue to add more; only models that can use tools are listed, since Möbius chats need them.`
           : 'These OpenRouter models are in your Möbius model picker. Browse the rest of the catalogue below; only models that can use tools are listed, since Möbius chats need them.'}</p>
       </header>
-      {notice}
 
       <div className="or-mtools">
         <label className="or-search">

@@ -68,7 +68,8 @@ models saved in that file of the app's storage instead of the manifest's list.
 The Models and Rankings pages add any tool-capable OpenRouter model (at most
 32), remove models and pick the default, and the app never replaces your pick
 by itself. **Use the newest 3** on the Models page starts over with the newest
-three at that moment.
+three at that moment. Each change is made to the pick saved in Möbius and is
+either saved at once or shown as failed; it is never queued for later.
 
 ## Known limits
 

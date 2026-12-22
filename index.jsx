@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, entryFromRegistry, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, STARTER_COUNT } from './Models.jsx'
+import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
+import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, STARTER_COUNT } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import manifest from './mobius.json'
 
@@ -38,6 +38,31 @@ const RANKINGS_REQUEST = readRequest('Shows OpenRouter\'s public rankings of mod
 // picker controls stay hidden and the pages only browse.
 const CHOSEN_FILE = manifest.model_provider?.chosen_models
 const CAN_PICK = Boolean(CHOSEN_FILE)
+
+// Changes the saved pick on the server, or throws. Nothing waits to sync later.
+// `change` gets the pick (null when none is saved) and returns the new one, or
+// null to leave it; it runs again on the newer pick when another window saved
+// first. This goes to the storage route directly because window.mobius.storage
+// queues a failed write and replaces it with the next one to the same file: an
+// unsynced pick would be lost unseen. Resolves to the pick now saved.
+async function updatePick(appId, auth, change) {
+  const url = `/api/storage/apps/${appId}/${CHOSEN_FILE}`
+  const call = (init) => fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000), ...init })
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const read = await call({ headers: auth })
+    if (!read.ok && read.status !== 404) throw new Error(`Möbius answered ${read.status}. Try again in a moment`)
+    // An unreadable file counts as a pick, so only the owner's own change replaces it.
+    const pick = read.ok ? await read.json().catch(() => ({})) : null
+    const next = change(pick)
+    if (!next) return pick
+    // A proxy may mark the version weak (W/), which If-Match never accepts.
+    const guard = read.ok ? { 'If-Match': (read.headers.get('ETag') || '').replace(/^W\//, '') } : { 'If-None-Match': '*' }
+    const write = await call({ method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json', ...guard }, body: JSON.stringify(next) })
+    if (write.ok) return next
+    if (write.status !== 412) throw new Error(`Möbius answered ${write.status}. Try again in a moment`)
+  }
+  throw new Error('they keep changing in another window')
+}
 
 // The window's pages, in menu order: a side menu on wide windows, and below
 // 980px one segmented bar of views under the header.
@@ -125,6 +150,9 @@ const CSS = `
   .or-note { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--muted); line-height: 1.45; }
   .or-note svg { flex: none; margin-top: 2px; }
   .or-note.is-bad { color: var(--danger-text); }
+  .or-toast { position: sticky; bottom: 12px; z-index: 6; max-width: 720px; margin: 18px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 8px 8px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .28); }
+  .or-toast .or-search-clear { flex: none; width: 44px; height: 44px; }
   .or-foot { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 2px; }
   .or-chip { min-height: 36px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
     background: transparent; border: 1px solid var(--border); color: var(--text); white-space: nowrap; }
@@ -179,7 +207,6 @@ export default function App({ appId, token }) {
   const [catalogAsk, setCatalogAsk] = useState('')          // '' | pending | denied | paused
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
-  const store = window.mobius?.storage
 
   const providerId = `app-${appId}`
   const connected = keyState === 'ok'
@@ -230,53 +257,70 @@ export default function App({ appId, token }) {
 
   const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
 
-  // Save the owner's pick, then wait for Möbius's registry (refreshed about
-  // once a second) to offer exactly that list. `onlyIfNone` never replaces a
-  // pick saved elsewhere in the meantime: that one is shown instead. Resolves
-  // to whether a pick is now saved.
-  const savePick = async (entries, nextDefault, { onlyIfNone = false } = {}) => {
-    if (!store) { setError('This app can\'t save here: Möbius storage is unavailable.'); return false }
-    setSaving(true); setError(''); setNotice('')
-    const wanted = entries.map((e) => e.id)
-    const pick = { models: entries, default_model: wanted.includes(nextDefault) ? nextDefault : wanted[0] }
-    let saved = false
+  // Changes the saved pick, one change at a time, then waits for Möbius's
+  // registry (refreshed about once a second) to offer it. Resolves to whether
+  // the change went through.
+  const changes = useRef(Promise.resolve())
+  const changePick = (change, { setup = false } = {}) => {
+    const failed = setup ? 'Couldn\'t set up your starting models' : 'Couldn\'t save your models'
+    const run = async () => {
+      setSaving(true); setNotice('')
+      // Automatic setup clears only its own message, never one about an edit.
+      setError((shown) => setup && !shown.startsWith(failed) ? shown : '')
+      let changed = false, saved
+      try {
+        saved = await updatePick(appId, auth, (pick) => { const next = change(pick); changed = Boolean(next); return next })
+      } catch (e) {
+        setError(`${failed}: ${e.message}.`)
+        await loadModels()
+        setSaving(false)
+        return false
+      }
+      if (changed) await showPick(saved)
+      setSaving(false)
+      return true
+    }
+    changes.current = changes.current.then(run)
+    return changes.current
+  }
+  const showPick = async (pick) => {
     try {
-      if (onlyIfNone) await store.durableWrite(CHOSEN_FILE, pick, { ifNoneMatch: true })
-      else await store.set(CHOSEN_FILE, pick)
-      saved = true
-      let matched = false
-      for (let attempt = 0; attempt < 6 && !matched; attempt++) {
+      for (let attempt = 0; attempt < 6; attempt++) {
         await new Promise((r) => setTimeout(r, 700))
         const res = await fetch('/api/models', { headers: auth })
         if (!res.ok) throw new Error(`Möbius model list answered ${res.status}`)
         const data = await res.json()
-        const rows = data.providers?.[providerId] || []
-        setModels(rows); setDefaultModel(data.defaults?.[providerId] || null)
-        matched = rows.length === wanted.length && rows.every((r, i) => r.id === wanted[i])
+        const rows = data.providers?.[providerId] || [], offered = data.defaults?.[providerId] || null
+        setModels(rows); setDefaultModel(offered)
+        if (offered === pick.default_model && rows.length === pick.models.length && rows.every((row, i) => row.id === pick.models[i].id)) return
       }
-      if (!matched) setNotice('Saved, but Möbius is still showing its previous list. It may need a restart to pick up model choices, or one of these models is already offered elsewhere.')
-    } catch (e) {
-      if (onlyIfNone && e.code === 'conflict') { saved = true; await loadModels() }
-      else setError(`Couldn't save your models: ${e.message}`)
-    }
-    setSaving(false)
-    return saved
+      setNotice('Saved, but Möbius is still showing its previous list. It may need a restart to pick up model choices, or one of these models is already offered elsewhere.')
+    } catch (e) { setNotice(`Saved, but the list here couldn't be refreshed: ${e.message}`) }
   }
 
-  const currentEntries = () => (models || []).map((row) => byId[row.id] ? entryFromCatalog(byId[row.id]) : entryFromRegistry(row))
-  const addModel = (m) => m && savePick([...currentEntries(), entryFromCatalog(m)], defaultModel)
-  const removeModel = (id) => savePick(currentEntries().filter((e) => e.id !== id), defaultModel === id ? null : defaultModel)
-  const makeDefault = (id) => savePick(currentEntries(), id)
+  // Every edit starts from the saved pick (the manifest's list when there is
+  // none), never from the list on screen, which can lag behind it. `models`
+  // gives the new rows and `preferred` the default, if it is among them.
+  const editPick = (edit) => changePick((pick) => {
+    const base = pick?.models?.length ? pick : manifest.model_provider
+    const { models: rows, preferred = base.default_model } = edit(base)
+    if (rows.length > MAX_MODELS) throw new Error(`your picker is full (${MAX_MODELS} models)`)
+    if (!rows.length) throw new Error('Möbius needs at least one')
+    return {
+      models: rows.map((row) => byId[row.id] ? entryFromCatalog(byId[row.id]) : row),
+      default_model: rows.some((row) => row.id === preferred) ? preferred : rows[0].id,
+    }
+  })
+  const addModel = (m) => m && editPick((base) => ({ models: [...base.models.filter((row) => row.id !== m.id), entryFromCatalog(m)] }))
+  const removeModel = (id) => editPick((base) => ({ models: base.models.filter((row) => row.id !== id) }))
+  const makeDefault = (id) => editPick((base) => ({ models: base.models, preferred: id }))
+  // Keeps the default (or the first model): Möbius needs at least one.
+  const removeAll = () => editPick((base) => ({ models: [base.models.find((row) => row.id === base.default_model) || base.models[0]] }))
   // The newest models to start from, or null until a catalogue read has given
   // enough of them: a failed or partial read must never replace a pick.
   const newest = catalogState === 'ok' ? newestModels(catalog) : []
-  const starter = newest.length === STARTER_COUNT ? newest.map(entryFromCatalog) : null
-  const resetPick = () => starter && savePick(starter, starter[0].id)
-  // Keeps the default (or the first model): Möbius needs at least one.
-  const removeAll = () => {
-    const keep = (models || []).some((m) => m.id === defaultModel) ? defaultModel : models?.[0]?.id
-    savePick(currentEntries().filter((e) => e.id === keep), keep)
-  }
+  const starter = newest.length === STARTER_COUNT ? { models: newest.map(entryFromCatalog), default_model: newest[0].id } : null
+  const resetPick = () => starter && changePick(() => starter)
 
   // Ask the vault; asking again is also how the app checks the answer.
   const ask = useCallback(async (keyRequest = KEY_REQUEST) => {
@@ -308,25 +352,13 @@ export default function App({ appId, token }) {
   // A fresh install starts with the newest models: the first time the
   // catalogue lists enough of them and no pick is saved yet, save the newest as
   // the pick. Once saved, the owner's adds and removals are never replaced. A
-  // plain get() answers null for a failed read too, so this reads with
-  // getWithVersion, which throws; whatever is left unfinished is tried again
-  // the next time the catalogue loads.
+  // save that fails is tried again the next time the catalogue loads.
   const starterSettled = useRef(false)
   useEffect(() => {
-    if (!CAN_PICK || !store || !starter || starterSettled.current) return
+    if (!CAN_PICK || !starter || starterSettled.current) return
     starterSettled.current = true
-    ;(async () => {
-      setSaving(true)   // no picks of the owner's can start while this looks
-      try {
-        const { value, offline } = await store.getWithVersion(CHOSEN_FILE)
-        if (offline) throw new Error('Möbius is offline')
-        starterSettled.current = value != null || await savePick(starter, starter[0].id, { onlyIfNone: true })
-      } catch (e) {
-        starterSettled.current = false
-        setError(`Couldn't check your saved models, so nothing was changed: ${e.message}`)
-      }
-      setSaving(false)
-    })()
+    changePick((pick) => pick ? null : starter, { setup: true })
+      .then((settled) => { starterSettled.current = settled })
   }, [catalogState, catalog])
 
   // While the owner is answering the key card, re-check every few seconds.
@@ -380,8 +412,10 @@ export default function App({ appId, token }) {
   else if (request === 'paused') { dot = 'is-bad'; title = 'Paused'; sub = 'This app is switched off on the key\'s page in Settings › Keys. Switch it back on there.' }
   else { title = 'Not connected'; sub = 'Connect an OpenRouter key to use these models in Möbius.' }
 
+  // Home shows errors in its own card. The other pages are long lists, so a
+  // failed change is shown over them, wherever the button was.
+  const toast = page === 'home' ? '' : error || notice
   const counts = { models: models?.length ? models.length : null }
-  const noticeEl = notice ? <div className="or-note"><Warning width={16} height={16} /> {notice}</div> : null
 
   return (
     <div className="or-root">
@@ -431,7 +465,7 @@ export default function App({ appId, token }) {
             <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving} canReset={Boolean(starter)}
               modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
               catalogAsk={catalogAsk} onAllowCatalog={allowCatalog}
-              notice={noticeEl} onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />
+              onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />
           ) : (
             <div className="or-wrap">
               <header className="or-page-head">
@@ -493,6 +527,12 @@ export default function App({ appId, token }) {
                 You pay OpenRouter directly; Möbius doesn't record costs for these models. Each chat you run on them is sent to
                 OpenRouter and the model's provider. Prices come live from OpenRouter once you're connected.
               </p>
+            </div>
+          )}
+          {toast && (
+            <div className="or-toast" role={error ? 'alert' : 'status'}>
+              <div className={`or-note${error ? ' is-bad' : ''}`}><Warning width={16} height={16} aria-hidden="true" /> <span>{toast}</span></div>
+              <button type="button" className="or-search-clear" onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X width={16} height={16} /></button>
             </div>
           )}
         </main>
