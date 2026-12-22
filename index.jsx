@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, entryFromRegistry, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels } from './Models.jsx'
+import { entryFromCatalog, entryFromRegistry, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, STARTER_COUNT } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import manifest from './mobius.json'
 
@@ -235,10 +235,9 @@ export default function App({ appId, token }) {
   const savePick = async (entries, nextDefault) => {
     if (!store) { setError('This app can\'t save here: Möbius storage is unavailable.'); return }
     setSaving(true); setError(''); setNotice('')
-    const wanted = entries ? entries.map((e) => e.id) : []
+    const wanted = entries.map((e) => e.id)
     try {
-      if (entries === null) await store.remove(CHOSEN_FILE)
-      else await store.set(CHOSEN_FILE, { models: entries, default_model: wanted.includes(nextDefault) ? nextDefault : wanted[0] })
+      await store.set(CHOSEN_FILE, { models: entries, default_model: wanted.includes(nextDefault) ? nextDefault : wanted[0] })
       let matched = false
       for (let attempt = 0; attempt < 6 && !matched; attempt++) {
         await new Promise((r) => setTimeout(r, 700))
@@ -247,7 +246,7 @@ export default function App({ appId, token }) {
         const data = await res.json()
         const rows = data.providers?.[providerId] || []
         setModels(rows); setDefaultModel(data.defaults?.[providerId] || null)
-        matched = entries === null || (rows.length === wanted.length && rows.every((r, i) => r.id === wanted[i]))
+        matched = rows.length === wanted.length && rows.every((r, i) => r.id === wanted[i])
       }
       if (!matched) setNotice('Saved, but Möbius is still showing its previous list. It may need a restart to pick up model choices, or one of these models is already offered elsewhere.')
     } catch (e) { setError(`Couldn't save your models: ${e.message}`) }
@@ -258,12 +257,11 @@ export default function App({ appId, token }) {
   const addModel = (m) => m && savePick([...currentEntries(), entryFromCatalog(m)], defaultModel)
   const removeModel = (id) => savePick(currentEntries().filter((e) => e.id !== id), defaultModel === id ? null : defaultModel)
   const makeDefault = (id) => savePick(currentEntries(), id)
-  // Starts over with the newest models, or the manifest's list when the
-  // catalogue can't be read.
-  const resetPick = () => {
-    const newest = newestModels(catalog)
-    savePick(newest.length ? newest.map(entryFromCatalog) : null, newest[0]?.id)
-  }
+  // The newest models to start from, or null until a catalogue read has given
+  // enough of them: a failed or partial read must never replace a pick.
+  const newest = catalogState === 'ok' ? newestModels(catalog) : []
+  const starter = newest.length === STARTER_COUNT ? newest.map(entryFromCatalog) : null
+  const resetPick = () => starter && savePick(starter, starter[0].id)
   // Keeps the default (or the first model): Möbius needs at least one.
   const removeAll = () => {
     const keep = (models || []).some((m) => m.id === defaultModel) ? defaultModel : models?.[0]?.id
@@ -412,7 +410,7 @@ export default function App({ appId, token }) {
             <RankingsPage token={token} catalog={catalog} pickedIds={new Set((models || []).map((m) => m.id))} connected={connected}
               canPick={CAN_PICK} full={(models?.length || 0) >= MAX_MODELS} saving={saving} onAdd={addModel} askKey={askRankings} onConnect={() => go('home')} />
           ) : page === 'models' ? (
-            <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving}
+            <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving} canReset={Boolean(starter)}
               modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
               catalogAsk={catalogAsk} onAllowCatalog={allowCatalog}
               notice={noticeEl} onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />

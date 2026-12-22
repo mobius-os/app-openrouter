@@ -362,7 +362,7 @@ function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers,
   )
 }
 
-export function ModelsPage({ catalog, models, defaultModel, connected, canPick, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
+export function ModelsPage({ catalog, models, defaultModel, connected, canPick, canReset, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
   catalogAsk, onAllowCatalog, notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
@@ -442,6 +442,14 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
   const narrowed = tokenKey !== '' || active.length > 0
   const clearAll = () => { setQuery(''); setFilters(NO_FILTERS) }
 
+  // Why "Use the newest 3" is off, pointing at the control below that fixes it.
+  // Nothing while the catalogue loads: the button just comes on.
+  const resetBlocked = !connected || !canPick || !models || canReset ? ''
+    : catalogState === 'refused' ? `“Use the newest ${STARTER_COUNT}” needs OpenRouter's model list. Allow it under More on OpenRouter below.`
+    : catalogState === 'error' || (catalogState === 'ok' && !catalog.length) ? `“Use the newest ${STARTER_COUNT}” needs OpenRouter's model list. Press Try again under More on OpenRouter below.`
+    : catalogState === 'ok' ? `“Use the newest ${STARTER_COUNT}” is off: OpenRouter's list has fewer than ${STARTER_COUNT} models to start with right now.`
+    : ''
+
   const card = (c, compact) => (
     <ModelCard key={c.id} c={c} compact={compact} picked={pickedIds.has(c.id)} isDefault={c.id === defaultModel}
       editable={connected && canPick} saving={saving} full={full} onlyOne={picked.length <= 1}
@@ -489,7 +497,8 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
           </button>
           {connected && canPick && models && (
             <div className="or-actions">
-              <button type="button" className="or-btn is-ghost" onClick={onReset} disabled={saving}>
+              <button type="button" className="or-btn is-ghost" onClick={onReset} disabled={saving || !canReset}
+                aria-describedby={resetBlocked ? 'or-reset-why' : undefined}>
                 <Undo width={18} height={18} /> Use the newest {STARTER_COUNT}
               </button>
               <button type="button" className="or-btn is-ghost" onClick={() => setConfirmingRemoveAll(true)} disabled={saving || picked.length <= 1}>
@@ -498,6 +507,7 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
             </div>
           )}
         </div>
+        {resetBlocked && <div id="or-reset-why" className="or-note"><Warning width={16} height={16} aria-hidden="true" /> <span>{resetBlocked}</span></div>}
         {mineOpen && (
           <div id="or-mine" className="or-cards">
             {modelsError && <Failed message={`Couldn't read your Möbius model list. ${modelsError}`} onRetry={onRetryModels} />}
