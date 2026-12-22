@@ -51,8 +51,9 @@ async function updatePick(appId, auth, change) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const read = await call({ headers: auth })
     if (!read.ok && read.status !== 404) throw new Error(`Möbius answered ${read.status}. Try again in a moment`)
-    // An unreadable file counts as a pick, so only the owner's own change replaces it.
-    const pick = read.ok ? await read.json().catch(() => ({})) : null
+    // Only a 404 means no pick. One that can't be read (a cut-off answer, a
+    // broken file) is `{}`: edits refuse it and the starter list never replaces it.
+    const pick = read.ok ? await read.json().catch(() => null) || {} : null
     const next = change(pick)
     if (!next) return pick
     // A proxy may mark the version weak (W/), which If-Match never accepts.
@@ -298,11 +299,14 @@ export default function App({ appId, token }) {
     } catch (e) { setNotice(`Saved, but the list here couldn't be refreshed: ${e.message}`) }
   }
 
-  // Every edit starts from the saved pick (the manifest's list when there is
-  // none), never from the list on screen, which can lag behind it. `models`
-  // gives the new rows and `preferred` the default, if it is among them.
+  // Every edit starts from the saved pick (the manifest's list only when there
+  // is none), never from the list on screen, which can lag behind it. `models`
+  // gives the new rows and `preferred` the default, if it is among them. An
+  // edit runs again on a newer pick, so it throws when that pick no longer
+  // allows what the owner asked for.
   const editPick = (edit) => changePick((pick) => {
-    const base = pick?.models?.length ? pick : manifest.model_provider
+    if (pick && !pick.models?.length) throw new Error(`your saved list couldn't be read, so nothing was changed. Try again, or start over with “Use the newest ${STARTER_COUNT}”`)
+    const base = pick || manifest.model_provider
     const { models: rows, preferred = base.default_model } = edit(base)
     if (rows.length > MAX_MODELS) throw new Error(`your picker is full (${MAX_MODELS} models)`)
     if (!rows.length) throw new Error('Möbius needs at least one')
@@ -313,9 +317,17 @@ export default function App({ appId, token }) {
   })
   const addModel = (m) => m && editPick((base) => ({ models: [...base.models.filter((row) => row.id !== m.id), entryFromCatalog(m)] }))
   const removeModel = (id) => editPick((base) => ({ models: base.models.filter((row) => row.id !== id) }))
-  const makeDefault = (id) => editPick((base) => ({ models: base.models, preferred: id }))
-  // Keeps the default (or the first model): Möbius needs at least one.
-  const removeAll = () => editPick((base) => ({ models: [base.models.find((row) => row.id === base.default_model) || base.models[0]] }))
+  const makeDefault = (id) => editPick((base) => {
+    if (!base.models.some((row) => row.id === id)) throw new Error('that model is no longer in your picker, so your default stays as it was')
+    return { models: base.models, preferred: id }
+  })
+  // Removes the models the owner confirmed and keeps the one the question
+  // named (Möbius needs at least one), or nothing if the pick has changed.
+  const removeAll = ({ ids, keep }) => editPick((base) => {
+    const same = base.default_model === keep && base.models.length === ids.length && base.models.every((row) => ids.includes(row.id))
+    if (!same) throw new Error('they changed after you were asked, so nothing was removed. Check the list and press Remove all again')
+    return { models: base.models.filter((row) => row.id === keep) }
+  })
   // The newest models to start from, or null until a catalogue read has given
   // enough of them: a failed or partial read must never replace a pick.
   const newest = catalogState === 'ok' ? newestModels(catalog) : []

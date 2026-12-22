@@ -218,7 +218,8 @@ function Check3({ checked, onChange, label, count }) {
 
 // Asks before removing every model but the default: Möbius needs at least one,
 // and an empty list would quietly bring back the manifest's models.
-function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
+function ConfirmRemoveAll({ open, onClose, onConfirm, ids, keep }) {
+  const count = ids.length - 1
   const ref = useRef(null)
   useEffect(() => {
     const dialog = ref.current
@@ -234,10 +235,10 @@ function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
       onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div className="or-confirm-inner">
         <h2 id="or-ra-title">Remove all models?</h2>
-        <p>This removes {count} {count === 1 ? 'model' : 'models'} from your Möbius model picker. <strong>{keep}</strong> stays, because Möbius needs at least one OpenRouter model. You can add models back at any time.</p>
+        <p>This removes {count} {count === 1 ? 'model' : 'models'} from your Möbius model picker. <strong>{keep?.label}</strong> stays, because Möbius needs at least one OpenRouter model. You can add models back at any time.</p>
         <div className="or-confirm-actions">
           <button type="button" className="or-btn" onClick={() => ref.current.close()}>Cancel</button>
-          <button type="button" className="or-btn is-strong" onClick={() => { ref.current.close(); onConfirm() }}>
+          <button type="button" className="or-btn is-strong" onClick={() => { ref.current.close(); onConfirm({ ids, keep: keep.id }) }}>
             <Trash width={18} height={18} /> Remove {count}
           </button>
         </div>
@@ -560,7 +561,7 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
       </section>
 
       <ConfirmRemoveAll open={confirmingRemoveAll} onClose={() => setConfirmingRemoveAll(false)} onConfirm={onRemoveAll}
-        count={picked.length - 1} keep={pickedCards.find((c) => c.id === defaultModel)?.label || pickedCards[0]?.label} />
+        ids={picked.map((m) => m.id)} keep={pickedCards.find((c) => c.id === defaultModel) || pickedCards[0]} />
       <FilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} filters={filters} setFilters={setFilters} toggle={toggle}
         pool={pool} makers={makers} shown={others.length} />
     </div>
