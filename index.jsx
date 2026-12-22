@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, entryFromRegistry, MAX_MODELS, ModelsPage, MODELS_CSS } from './Models.jsx'
+import { entryFromCatalog, entryFromRegistry, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import manifest from './mobius.json'
 
@@ -258,7 +258,12 @@ export default function App({ appId, token }) {
   const addModel = (m) => m && savePick([...currentEntries(), entryFromCatalog(m)], defaultModel)
   const removeModel = (id) => savePick(currentEntries().filter((e) => e.id !== id), defaultModel === id ? null : defaultModel)
   const makeDefault = (id) => savePick(currentEntries(), id)
-  const resetPick = () => savePick(null)
+  // Starts over with the newest models, or the manifest's list when the
+  // catalogue can't be read.
+  const resetPick = () => {
+    const newest = newestModels(catalog)
+    savePick(newest.length ? newest.map(entryFromCatalog) : null, newest[0]?.id)
+  }
   // Keeps the default (or the first model): Möbius needs at least one.
   const removeAll = () => {
     const keep = (models || []).some((m) => m.id === defaultModel) ? defaultModel : models?.[0]?.id
@@ -291,6 +296,22 @@ export default function App({ appId, token }) {
   }
 
   useEffect(() => { refresh() }, [refresh])
+
+  // A fresh install starts with the newest models: the first time the
+  // catalogue loads and no pick is saved yet, save the newest as the pick.
+  // Once saved, the owner's adds and removals are never replaced.
+  const starterChecked = useRef(false)
+  useEffect(() => {
+    if (!CAN_PICK || !store || catalogState !== 'ok' || starterChecked.current) return
+    starterChecked.current = true
+    ;(async () => {
+      try {
+        if (await store.get(CHOSEN_FILE) != null) return
+        const newest = newestModels(catalog)
+        if (newest.length) await savePick(newest.map(entryFromCatalog), newest[0].id)
+      } catch (e) { setError(`Couldn't set up your starting models: ${e.message}`) }
+    })()
+  }, [catalogState, catalog])
 
   // While the owner is answering the key card, re-check every few seconds.
   useEffect(() => {

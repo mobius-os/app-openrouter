@@ -24,6 +24,20 @@ const windowOf = (m) => Math.min(m.context_length || 0, m.top_provider?.context_
 // Only models that can call tools run in Möbius chats.
 export const usable = (m) => (m.supported_parameters || []).includes('tools') && WIRE_ID.test(m.id)
 
+// The makers whose newest models a fresh install starts with.
+const STARTER_MAKERS = new Set(['openai', 'anthropic', 'google', 'deepseek', 'qwen', 'moonshotai', 'z-ai', 'x-ai', 'minimax', 'mistralai', 'nvidia'])
+export const STARTER_COUNT = 3
+
+// The newest tool-capable models from those makers, newest first. Variants
+// (`:free`, `:batch`…) and `~` always-latest aliases are left out, so each
+// pick is a distinct model.
+export function newestModels(catalog, count = STARTER_COUNT) {
+  return catalog
+    .filter((m) => usable(m) && !m.id.includes(':') && STARTER_MAKERS.has(m.id.split('/')[0]))
+    .sort((a, b) => (b.created || 0) - (a.created || 0) || a.id.localeCompare(b.id))
+    .slice(0, count)
+}
+
 // One OpenRouter catalogue row as a Möbius model entry.
 export function entryFromCatalog(m) {
   const params = m.supported_parameters || []
@@ -211,7 +225,7 @@ function Check3({ checked, onChange, label, count }) {
 }
 
 // Asks before removing every model but the default: Möbius needs at least one,
-// and an empty list would quietly bring back the recommended models.
+// and an empty list would quietly bring back the manifest's models.
 function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
   const ref = useRef(null)
   useEffect(() => {
@@ -476,7 +490,7 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
           {connected && canPick && models && (
             <div className="or-actions">
               <button type="button" className="or-btn is-ghost" onClick={onReset} disabled={saving}>
-                <Undo width={18} height={18} /> Use recommended list
+                <Undo width={18} height={18} /> Use the newest {STARTER_COUNT}
               </button>
               <button type="button" className="or-btn is-ghost" onClick={() => setConfirmingRemoveAll(true)} disabled={saving || picked.length <= 1}>
                 <Trash width={18} height={18} /> Remove all

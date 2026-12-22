@@ -1,7 +1,7 @@
 {
   "id": "openrouter",
   "name": "OpenRouter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
   "author": "mobius-os",
   "license": "MIT",
@@ -16,26 +16,12 @@
     "protocol": "responses",
     "base_url": "https://openrouter.ai/api/v1",
     "secret_name": "openrouter",
-    "default_model": "openai/gpt-6.2-sol",
+    "chosen_models": "chosen-models.json",
+    "default_model": "anthropic/claude-opus-5.6",
     "models": [
-      {"id": "openai/gpt-6.2-sol", "label": "GPT-6.2 Sol", "effort_levels": ["low", "medium", "high"], "context_window": 1050000, "input_modalities": ["text", "image"]},
-      {"id": "openai/gpt-6.3-astra", "label": "GPT-6.3 Astra", "effort_levels": ["low", "medium", "high"], "context_window": 1050000, "input_modalities": ["text", "image"]},
-      {"id": "anthropic/claude-sonnet-5.5", "label": "Claude Sonnet 5.5", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
-      {"id": "anthropic/claude-mythos-5.2", "label": "Claude Mythos 5.2", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
-      {"id": "anthropic/claude-haiku-5.5", "label": "Claude Haiku 5.5", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
-      {"id": "google/gemini-4-neon", "label": "Gemini 4 Neon", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text", "image"]},
-      {"id": "google/gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text", "image"]},
-      {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text", "image"]},
-      {"id": "deepseek/deepseek-v4-pro-0813", "label": "DeepSeek V4 Pro", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text"]},
-      {"id": "qwen/qwen4-max", "label": "Qwen4 Max", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
-      {"id": "moonshotai/kimi-k3.1-pro", "label": "Kimi K3.1 Pro", "effort_levels": ["low", "medium", "high"], "context_window": 770000, "input_modalities": ["text", "image"]},
-      {"id": "z-ai/glm-5.4", "label": "GLM 5.4", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text", "image"]},
-      {"id": "x-ai/grok-4.7", "label": "Grok 4.7", "effort_levels": ["low", "medium", "high"], "context_window": 500000, "input_modalities": ["text", "image"]},
-      {"id": "minimax/minimax-m4", "label": "MiniMax M4", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
-      {"id": "mistralai/mistral-large-4-0", "label": "Mistral Large 4", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text", "image"]},
-      {"id": "z-ai/glm-5.3:free", "label": "GLM 5.3 (free)", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text"]},
-      {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "label": "Nemotron 3 Ultra (free)", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text"]},
-      {"id": "nvidia/nemotron-3.5-super-vl:free", "label": "Nemotron 3.5 Super VL (free)", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]}
+      {"id": "anthropic/claude-opus-5.6", "label": "Claude Opus 5.6", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
+      {"id": "anthropic/claude-sonnet-5.6", "label": "Claude Sonnet 5.6", "effort_levels": ["low", "medium", "high"], "context_window": 1000000, "input_modalities": ["text", "image"]},
+      {"id": "google/gemini-helium", "label": "Gemini Helium", "effort_levels": ["low", "medium", "high"], "context_window": 1048576, "input_modalities": ["text", "image"]}
     ]
   }
 }
