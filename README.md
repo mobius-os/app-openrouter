@@ -74,8 +74,9 @@ saved list can't be read, or no longer matches what you confirmed, nothing
 changes and the page says so.
 
 Möbius sets a whole list aside when another provider already offers one of its
-models. If a change causes that, the app undoes it and says so, unless another
-window has saved since.
+models. If a change causes that, or Möbius can't confirm it uses the new list,
+the app undoes the change and says so, unless another window has saved since. If
+every change is undone, **Use the newest 3** starts over.
 
 ## Known limits
 

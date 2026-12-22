@@ -43,28 +43,32 @@ const CAN_PICK = Boolean(CHOSEN_FILE)
 // mark it weak (W/), which If-Match never accepts.
 const callPick = (appId, auth, init) => fetch(`/api/storage/apps/${appId}/${CHOSEN_FILE}`,
   { cache: 'no-store', signal: AbortSignal.timeout(15_000), headers: auth, ...init })
-const putPick = (appId, auth, pick, guard) => callPick(appId, auth,
-  { method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json', ...guard }, body: JSON.stringify(pick) })
+const putPick = (appId, auth, body, headers) => callPick(appId, auth, { method: 'PUT', headers: { ...auth, ...headers }, body })
 const versionOf = (res) => (res.headers.get('ETag') || '').replace(/^W\//, '')
+const parsePick = (text) => { try { return JSON.parse(text) } catch { return {} } }
 
 // Changes the saved pick on the server, or throws. Nothing waits to sync later.
 // `change` gets the pick (null when none is saved) and returns the new one, or
 // null to leave it; it runs again on the newer pick when another window saved
 // first. This goes to the storage route directly because window.mobius.storage
 // queues a failed write and replaces it with the next one to the same file: an
-// unsynced pick would be lost unseen. Resolves to the version it saved, if any.
+// unsynced pick would be lost unseen. Resolves to what it saved, as which
+// version, and the file it replaced; or to null.
 async function updatePick(appId, auth, change) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const read = await callPick(appId, auth)
     if (!read.ok && read.status !== 404) throw new Error(`Möbius answered ${read.status}. Try again in a moment`)
-    // Only a 404 or a saved `null` (see `putBack`) means no pick. One that can't
-    // be read (a cut-off answer, a broken file) is `{}`: edits refuse it and the
-    // starter list never replaces it.
-    const pick = read.ok ? await read.json().catch(() => ({})) : null
+    // Nothing is written unless the saved file was read whole, so whatever is
+    // replaced can be put back.
+    const file = read.ok ? await read.blob().catch(() => { throw new Error('your saved list couldn\'t be read, so nothing was changed. Try again in a moment') }) : null
+    // Only a 404 or a saved `null` (see `settle`) means no pick. A damaged file is
+    // `{}`: edits refuse it and the starter list never replaces it.
+    const pick = file && parsePick(await file.text())
     const next = change(pick)
     if (!next) return null
-    const write = await putPick(appId, auth, next, read.ok ? { 'If-Match': versionOf(read) } : { 'If-None-Match': '*' })
-    if (write.ok) return versionOf(write)
+    const write = await putPick(appId, auth, JSON.stringify(next),
+      { 'Content-Type': 'application/json', ...(file ? { 'If-Match': versionOf(read) } : { 'If-None-Match': '*' }) })
+    if (write.ok) return { next, version: versionOf(write), before: file || 'null' }
     if (write.status !== 412) throw new Error(`Möbius answered ${write.status}. Try again in a moment`)
   }
   throw new Error('they keep changing in another window')
@@ -263,10 +267,8 @@ export default function App({ appId, token }) {
 
   const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
 
-  // Changes the saved pick, one change at a time, and checks that Möbius offers
-  // it. Möbius sets a whole list aside when another provider already has one of
-  // its models, so then the change is undone. Resolves to whether the change
-  // went through.
+  // Changes the saved pick, one change at a time. A save counts only once Möbius
+  // offers it; otherwise it is undone. Resolves to whether the change went through.
   const changes = useRef(Promise.resolve())
   const changePick = (change, { setup = false } = {}) => {
     const failed = setup ? 'Couldn\'t set up your starting models' : 'Couldn\'t save your models'
@@ -274,10 +276,11 @@ export default function App({ appId, token }) {
       setSaving(true); setNotice('')
       // Automatic setup clears only its own message, never one about an edit.
       setError((shown) => setup && !shown.startsWith(failed) ? shown : '')
-      let before, next
       try {
-        const version = await updatePick(appId, auth, (pick) => { before = pick; next = change(pick); return next })
-        if (next && !await showPick(next)) await putBack(before, version)
+        await settle()   // an earlier save whose undo failed: never build on it
+        unsettled.current = await updatePick(appId, auth, change)
+        const problem = await settle()
+        if (problem) throw new Error(`${problem}, so the change was undone`)
       } catch (e) {
         setError(`${failed}: ${e.message}.`)
         await loadModels()
@@ -290,36 +293,52 @@ export default function App({ appId, token }) {
     changes.current = changes.current.then(run)
     return changes.current
   }
-  // Shows the list Möbius offers after a save. False when it offers another one.
+  // Shows the list Möbius offers after a save. Resolves to why the save doesn't
+  // count, or '' when Möbius offers it. Möbius sets a whole list aside when
+  // another provider already has one of its models.
   const showPick = async (pick) => {
-    try {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt) await new Promise((r) => setTimeout(r, 700))
+    let problem
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 700))
+      problem = 'Möbius couldn\'t confirm the new list'
+      try {
         const res = await fetch('/api/models', { headers: auth })
-        if (!res.ok) throw new Error(`Möbius model list answered ${res.status}`)
+        if (!res.ok) continue
         const data = await res.json()
         const rows = data.providers?.[providerId] || [], offered = data.defaults?.[providerId] || null
-        if (!rows.length) throw new Error('Möbius lists no OpenRouter models right now')
+        if (!rows.length) { problem = 'Möbius isn\'t offering OpenRouter models right now'; continue }
         if (offered === pick.default_model && rows.length === pick.models.length && rows.every((row, i) => row.id === pick.models[i].id)) {
           setModels(rows); setDefaultModel(offered)
-          return true
+          return ''
         }
-      }
-      return false
-    } catch (e) { setNotice(`Saved, but the list here couldn't be refreshed: ${e.message}`); return true }
+        problem = 'Möbius didn\'t accept the new list, most likely because another provider already offers one of its models'
+      } catch { /* not confirmed */ }
+    }
+    return problem
   }
-  // Undoes a save Möbius set aside, but only while the file is still the exact
-  // version this window saved: any later save stands, even one with the same
-  // models. With no pick before, a saved `null` means none again (Möbius offers
-  // the manifest's list), because deleting the file can't be tied to a version.
-  const putBack = async (before, version) => {
-    const undo = version ? await putPick(appId, auth, before?.models?.length ? before : null, { 'If-Match': version }).catch(() => null) : null
-    if (undo?.status === 412) {
-      await loadModels()
-      setNotice('Your models were also changed in another window, and that change was kept.')
-    } else if (undo?.ok) {
-      throw new Error('Möbius didn\'t accept the new list, most likely because another provider already offers one of its models, so the change was undone')
-    } else throw new Error(`Möbius didn't accept the new list, and the change couldn't be undone. Start over with “Use the newest ${STARTER_COUNT}”`)
+  // This window's last save, until Möbius offers it or it is undone. The undo puts
+  // the replaced file back as it was, but only over the exact version this window
+  // saved: any later save stands, even one with the same models. With no pick
+  // before, a saved `null` means none again (Möbius offers the manifest's list),
+  // because deleting the file can't be tied to a version. Resolves to why the
+  // save was undone, or ''.
+  const unsettled = useRef(null)
+  const settle = async () => {
+    if (!unsettled.current) return ''
+    const { next, version, before } = unsettled.current
+    const problem = await showPick(next)
+    if (problem) {
+      const undo = await putPick(appId, auth, before, { 'Content-Type': 'application/octet-stream', 'If-Match': version }).catch(() => null)
+      if (undo?.status !== 412 && !undo?.ok) throw new Error(`${problem}, and the change couldn't be undone. Try again in a moment`)
+      if (undo.status === 412) {
+        unsettled.current = null
+        await loadModels()
+        setNotice('Your models were also changed in another window, and that change was kept.')
+        return ''
+      }
+    }
+    unsettled.current = null
+    return problem
   }
 
   // Every edit starts from the saved pick (the manifest's list only when there
@@ -328,7 +347,7 @@ export default function App({ appId, token }) {
   // edit runs again on a newer pick, so it throws when that pick no longer
   // allows what the owner asked for.
   const editPick = (edit) => changePick((pick) => {
-    if (pick && !pick.models?.length) throw new Error(`your saved list couldn't be read, so nothing was changed. Try again, or start over with “Use the newest ${STARTER_COUNT}”`)
+    if (pick && !pick.models?.length) throw new Error(`your saved list is damaged, so nothing was changed. Start over with “Use the newest ${STARTER_COUNT}”`)
     const base = pick || manifest.model_provider
     const { models: rows, preferred = base.default_model } = edit(base)
     if (rows.length > MAX_MODELS) throw new Error(`your picker is full (${MAX_MODELS} models)`)
