@@ -73,6 +73,9 @@ either saved at once or shown as failed; it is never queued for later. If your
 saved list can't be read, or no longer matches what you confirmed, nothing
 changes and the page says so.
 
+Möbius sets a whole list aside when another provider already offers one of its
+models. If a change causes that, the app puts your last list back and says so.
+
 ## Known limits
 
 - OpenRouter's Responses API is stateless and still labelled beta; it rejects

@@ -258,9 +258,10 @@ export default function App({ appId, token }) {
 
   const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
 
-  // Changes the saved pick, one change at a time, then waits for Möbius's
-  // registry (refreshed about once a second) to offer it. Resolves to whether
-  // the change went through.
+  // Changes the saved pick, one change at a time, and checks that Möbius offers
+  // it. Möbius sets a whole list aside when another provider already has one of
+  // its models, so then the last list goes back. Resolves to whether the change
+  // went through.
   const changes = useRef(Promise.resolve())
   const changePick = (change, { setup = false } = {}) => {
     const failed = setup ? 'Couldn\'t set up your starting models' : 'Couldn\'t save your models'
@@ -268,35 +269,52 @@ export default function App({ appId, token }) {
       setSaving(true); setNotice('')
       // Automatic setup clears only its own message, never one about an edit.
       setError((shown) => setup && !shown.startsWith(failed) ? shown : '')
-      let changed = false, saved
+      let before, next
       try {
-        saved = await updatePick(appId, auth, (pick) => { const next = change(pick); changed = Boolean(next); return next })
+        await updatePick(appId, auth, (pick) => { before = pick; next = change(pick); return next })
+        if (next && !await showPick(next)) await putBack(before, next)
       } catch (e) {
         setError(`${failed}: ${e.message}.`)
         await loadModels()
         setSaving(false)
         return false
       }
-      if (changed) await showPick(saved)
       setSaving(false)
       return true
     }
     changes.current = changes.current.then(run)
     return changes.current
   }
+  // Shows the list Möbius offers after a save. False when it offers another one.
   const showPick = async (pick) => {
     try {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        await new Promise((r) => setTimeout(r, 700))
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 700))
         const res = await fetch('/api/models', { headers: auth })
         if (!res.ok) throw new Error(`Möbius model list answered ${res.status}`)
         const data = await res.json()
         const rows = data.providers?.[providerId] || [], offered = data.defaults?.[providerId] || null
-        setModels(rows); setDefaultModel(offered)
-        if (offered === pick.default_model && rows.length === pick.models.length && rows.every((row, i) => row.id === pick.models[i].id)) return
+        if (!rows.length) throw new Error('Möbius lists no OpenRouter models right now')
+        if (offered === pick.default_model && rows.length === pick.models.length && rows.every((row, i) => row.id === pick.models[i].id)) {
+          setModels(rows); setDefaultModel(offered)
+          return true
+        }
       }
-      setNotice('Saved, but Möbius is still showing its previous list. It may need a restart to pick up model choices, or one of these models is already offered elsewhere.')
-    } catch (e) { setNotice(`Saved, but the list here couldn't be refreshed: ${e.message}`) }
+      return false
+    } catch (e) { setNotice(`Saved, but the list here couldn't be refreshed: ${e.message}`); return true }
+  }
+  // Undoes a save Möbius set aside, unless another window has saved since.
+  const putBack = async (before, rejected) => {
+    const { models: rows, default_model } = before?.models?.length ? before : manifest.model_provider
+    let undone = false
+    try {
+      await updatePick(appId, auth, (pick) => {
+        undone = JSON.stringify(pick) === JSON.stringify(rejected)
+        return undone ? { models: rows, default_model } : null
+      })
+    } catch (e) { throw new Error(`Möbius didn't accept the new list, and your last one couldn't be put back. Start over with “Use the newest ${STARTER_COUNT}”`) }
+    if (undone) throw new Error('Möbius didn\'t accept the new list, most likely because another provider already offers one of its models. Your last list is back')
+    await loadModels()
   }
 
   // Every edit starts from the saved pick (the manifest's list only when there
