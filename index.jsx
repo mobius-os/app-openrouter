@@ -231,13 +231,19 @@ export default function App({ appId, token }) {
   const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
 
   // Save the owner's pick, then wait for Möbius's registry (refreshed about
-  // once a second) to offer exactly that list.
-  const savePick = async (entries, nextDefault) => {
-    if (!store) { setError('This app can\'t save here: Möbius storage is unavailable.'); return }
+  // once a second) to offer exactly that list. `onlyIfNone` never replaces a
+  // pick saved elsewhere in the meantime: that one is shown instead. Resolves
+  // to whether a pick is now saved.
+  const savePick = async (entries, nextDefault, { onlyIfNone = false } = {}) => {
+    if (!store) { setError('This app can\'t save here: Möbius storage is unavailable.'); return false }
     setSaving(true); setError(''); setNotice('')
     const wanted = entries.map((e) => e.id)
+    const pick = { models: entries, default_model: wanted.includes(nextDefault) ? nextDefault : wanted[0] }
+    let saved = false
     try {
-      await store.set(CHOSEN_FILE, { models: entries, default_model: wanted.includes(nextDefault) ? nextDefault : wanted[0] })
+      if (onlyIfNone) await store.durableWrite(CHOSEN_FILE, pick, { ifNoneMatch: true })
+      else await store.set(CHOSEN_FILE, pick)
+      saved = true
       let matched = false
       for (let attempt = 0; attempt < 6 && !matched; attempt++) {
         await new Promise((r) => setTimeout(r, 700))
@@ -249,8 +255,12 @@ export default function App({ appId, token }) {
         matched = rows.length === wanted.length && rows.every((r, i) => r.id === wanted[i])
       }
       if (!matched) setNotice('Saved, but Möbius is still showing its previous list. It may need a restart to pick up model choices, or one of these models is already offered elsewhere.')
-    } catch (e) { setError(`Couldn't save your models: ${e.message}`) }
+    } catch (e) {
+      if (onlyIfNone && e.code === 'conflict') { saved = true; await loadModels() }
+      else setError(`Couldn't save your models: ${e.message}`)
+    }
     setSaving(false)
+    return saved
   }
 
   const currentEntries = () => (models || []).map((row) => byId[row.id] ? entryFromCatalog(byId[row.id]) : entryFromRegistry(row))
@@ -296,18 +306,26 @@ export default function App({ appId, token }) {
   useEffect(() => { refresh() }, [refresh])
 
   // A fresh install starts with the newest models: the first time the
-  // catalogue loads and no pick is saved yet, save the newest as the pick.
-  // Once saved, the owner's adds and removals are never replaced.
-  const starterChecked = useRef(false)
+  // catalogue lists enough of them and no pick is saved yet, save the newest as
+  // the pick. Once saved, the owner's adds and removals are never replaced. A
+  // plain get() answers null for a failed read too, so this reads with
+  // getWithVersion, which throws; whatever is left unfinished is tried again
+  // the next time the catalogue loads.
+  const starterSettled = useRef(false)
   useEffect(() => {
-    if (!CAN_PICK || !store || catalogState !== 'ok' || starterChecked.current) return
-    starterChecked.current = true
+    if (!CAN_PICK || !store || !starter || starterSettled.current) return
+    starterSettled.current = true
     ;(async () => {
+      setSaving(true)   // no picks of the owner's can start while this looks
       try {
-        if (await store.get(CHOSEN_FILE) != null) return
-        const newest = newestModels(catalog)
-        if (newest.length) await savePick(newest.map(entryFromCatalog), newest[0].id)
-      } catch (e) { setError(`Couldn't set up your starting models: ${e.message}`) }
+        const { value, offline } = await store.getWithVersion(CHOSEN_FILE)
+        if (offline) throw new Error('Möbius is offline')
+        starterSettled.current = value != null || await savePick(starter, starter[0].id, { onlyIfNone: true })
+      } catch (e) {
+        starterSettled.current = false
+        setError(`Couldn't check your saved models, so nothing was changed: ${e.message}`)
+      }
+      setSaving(false)
     })()
   }, [catalogState, catalog])
 
