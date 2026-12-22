@@ -39,27 +39,32 @@ const RANKINGS_REQUEST = readRequest('Shows OpenRouter\'s public rankings of mod
 const CHOSEN_FILE = manifest.model_provider?.chosen_models
 const CAN_PICK = Boolean(CHOSEN_FILE)
 
+// One request for the saved pick. A `version` is the file's ETag; a proxy may
+// mark it weak (W/), which If-Match never accepts.
+const callPick = (appId, auth, init) => fetch(`/api/storage/apps/${appId}/${CHOSEN_FILE}`,
+  { cache: 'no-store', signal: AbortSignal.timeout(15_000), headers: auth, ...init })
+const putPick = (appId, auth, pick, guard) => callPick(appId, auth,
+  { method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json', ...guard }, body: JSON.stringify(pick) })
+const versionOf = (res) => (res.headers.get('ETag') || '').replace(/^W\//, '')
+
 // Changes the saved pick on the server, or throws. Nothing waits to sync later.
 // `change` gets the pick (null when none is saved) and returns the new one, or
 // null to leave it; it runs again on the newer pick when another window saved
 // first. This goes to the storage route directly because window.mobius.storage
 // queues a failed write and replaces it with the next one to the same file: an
-// unsynced pick would be lost unseen. Resolves to the pick now saved.
+// unsynced pick would be lost unseen. Resolves to the version it saved, if any.
 async function updatePick(appId, auth, change) {
-  const url = `/api/storage/apps/${appId}/${CHOSEN_FILE}`
-  const call = (init) => fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000), ...init })
   for (let attempt = 0; attempt < 3; attempt++) {
-    const read = await call({ headers: auth })
+    const read = await callPick(appId, auth)
     if (!read.ok && read.status !== 404) throw new Error(`Möbius answered ${read.status}. Try again in a moment`)
-    // Only a 404 means no pick. One that can't be read (a cut-off answer, a
-    // broken file) is `{}`: edits refuse it and the starter list never replaces it.
-    const pick = read.ok ? await read.json().catch(() => null) || {} : null
+    // Only a 404 or a saved `null` (see `putBack`) means no pick. One that can't
+    // be read (a cut-off answer, a broken file) is `{}`: edits refuse it and the
+    // starter list never replaces it.
+    const pick = read.ok ? await read.json().catch(() => ({})) : null
     const next = change(pick)
-    if (!next) return pick
-    // A proxy may mark the version weak (W/), which If-Match never accepts.
-    const guard = read.ok ? { 'If-Match': (read.headers.get('ETag') || '').replace(/^W\//, '') } : { 'If-None-Match': '*' }
-    const write = await call({ method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json', ...guard }, body: JSON.stringify(next) })
-    if (write.ok) return next
+    if (!next) return null
+    const write = await putPick(appId, auth, next, read.ok ? { 'If-Match': versionOf(read) } : { 'If-None-Match': '*' })
+    if (write.ok) return versionOf(write)
     if (write.status !== 412) throw new Error(`Möbius answered ${write.status}. Try again in a moment`)
   }
   throw new Error('they keep changing in another window')
@@ -260,7 +265,7 @@ export default function App({ appId, token }) {
 
   // Changes the saved pick, one change at a time, and checks that Möbius offers
   // it. Möbius sets a whole list aside when another provider already has one of
-  // its models, so then the last list goes back. Resolves to whether the change
+  // its models, so then the change is undone. Resolves to whether the change
   // went through.
   const changes = useRef(Promise.resolve())
   const changePick = (change, { setup = false } = {}) => {
@@ -271,8 +276,8 @@ export default function App({ appId, token }) {
       setError((shown) => setup && !shown.startsWith(failed) ? shown : '')
       let before, next
       try {
-        await updatePick(appId, auth, (pick) => { before = pick; next = change(pick); return next })
-        if (next && !await showPick(next)) await putBack(before, next)
+        const version = await updatePick(appId, auth, (pick) => { before = pick; next = change(pick); return next })
+        if (next && !await showPick(next)) await putBack(before, version)
       } catch (e) {
         setError(`${failed}: ${e.message}.`)
         await loadModels()
@@ -303,18 +308,18 @@ export default function App({ appId, token }) {
       return false
     } catch (e) { setNotice(`Saved, but the list here couldn't be refreshed: ${e.message}`); return true }
   }
-  // Undoes a save Möbius set aside, unless another window has saved since.
-  const putBack = async (before, rejected) => {
-    const { models: rows, default_model } = before?.models?.length ? before : manifest.model_provider
-    let undone = false
-    try {
-      await updatePick(appId, auth, (pick) => {
-        undone = JSON.stringify(pick) === JSON.stringify(rejected)
-        return undone ? { models: rows, default_model } : null
-      })
-    } catch (e) { throw new Error(`Möbius didn't accept the new list, and your last one couldn't be put back. Start over with “Use the newest ${STARTER_COUNT}”`) }
-    if (undone) throw new Error('Möbius didn\'t accept the new list, most likely because another provider already offers one of its models. Your last list is back')
-    await loadModels()
+  // Undoes a save Möbius set aside, but only while the file is still the exact
+  // version this window saved: any later save stands, even one with the same
+  // models. With no pick before, a saved `null` means none again (Möbius offers
+  // the manifest's list), because deleting the file can't be tied to a version.
+  const putBack = async (before, version) => {
+    const undo = version ? await putPick(appId, auth, before?.models?.length ? before : null, { 'If-Match': version }).catch(() => null) : null
+    if (undo?.status === 412) {
+      await loadModels()
+      setNotice('Your models were also changed in another window, and that change was kept.')
+    } else if (undo?.ok) {
+      throw new Error('Möbius didn\'t accept the new list, most likely because another provider already offers one of its models, so the change was undone')
+    } else throw new Error(`Möbius didn't accept the new list, and the change couldn't be undone. Start over with “Use the newest ${STARTER_COUNT}”`)
   }
 
   // Every edit starts from the saved pick (the manifest's list only when there
