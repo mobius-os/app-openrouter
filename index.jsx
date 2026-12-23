@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, STARTER_COUNT } from './Models.jsx'
+import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, STARTER_COUNT } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import manifest from './mobius.json'
 
@@ -269,13 +269,15 @@ export default function App({ appId, token }) {
 
   // Changes the saved pick, one change at a time. A save counts only once Möbius
   // offers it; otherwise it is undone. Resolves to whether the change went through.
+  // `auto` names a change the app makes by itself, as the start of its message
+  // if it fails.
   const changes = useRef(Promise.resolve())
-  const changePick = (change, { setup = false } = {}) => {
-    const failed = setup ? 'Couldn\'t set up your starting models' : 'Couldn\'t save your models'
+  const changePick = (change, { auto = '' } = {}) => {
+    const failed = auto || 'Couldn\'t save your models'
     const run = async () => {
       setSaving(true); setNotice('')
-      // Automatic setup clears only its own message, never one about an edit.
-      setError((shown) => setup && !shown.startsWith(failed) ? shown : '')
+      // An automatic change clears only its own message, never one about an edit.
+      setError((shown) => auto && !shown.startsWith(failed) ? shown : '')
       try {
         await settle()   // an earlier save whose undo failed: never build on it
         unsettled.current = await updatePick(appId, auth, change)
@@ -411,8 +413,19 @@ export default function App({ appId, token }) {
   useEffect(() => {
     if (!CAN_PICK || !starter || starterSettled.current) return
     starterSettled.current = true
-    changePick((pick) => pick ? null : starter, { setup: true })
+    changePick((pick) => pick ? null : starter, { auto: 'Couldn\'t set up your starting models' })
       .then((settled) => { starterSettled.current = settled })
+  }, [catalogState, catalog])
+
+  // Picked models keep the effort levels OpenRouter lists for them: each time
+  // the catalogue loads, the saved pick takes any changed levels (a model
+  // picked before the app read them had only low, medium and high). Nothing is
+  // written when they already match; a failed save is tried at the next load.
+  const effortsChecked = useRef(null)
+  useEffect(() => {
+    if (!CAN_PICK || catalogState !== 'ok' || !catalog.length || effortsChecked.current === catalog) return
+    effortsChecked.current = catalog
+    changePick((pick) => refreshEfforts(pick, byId), { auto: 'Couldn\'t update your models\' effort levels' })
   }, [catalogState, catalog])
 
   // While the owner is answering the key card, re-check every few seconds.

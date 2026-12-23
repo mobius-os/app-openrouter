@@ -66,12 +66,27 @@ After that the list is yours. The manifest declares
 `model_provider.chosen_models: "chosen-models.json"`, so Möbius offers the
 models saved in that file of the app's storage instead of the manifest's list.
 The Models and Rankings pages add any tool-capable OpenRouter model (at most
-32), remove models and pick the default, and the app never replaces your pick
-by itself. **Use the newest 3** on the Models page starts over with the newest
-three at that moment. Each change is made to the pick saved in Möbius and is
+32), remove models and pick the default, and the app never changes which
+models you picked by itself. **Use the newest 3** on the Models page starts
+over with the newest three at that moment. Each change is made to the pick saved in Möbius and is
 either saved at once or shown as failed; it is never queued for later. If your
 saved list can't be read, or no longer matches what you confirmed, nothing
 changes and the page says so.
+
+### Effort levels
+
+Each model offers the reasoning-effort levels OpenRouter lists for it in the
+catalogue (`reasoning.supported_efforts`), lowest first: Claude Opus, for
+example, goes from low to max. None (reasoning off) is left out for models that
+reason: Möbius starts a model at medium, or at its lowest level when it has no
+medium, so a model like DeepSeek's (none, low, high, max) would otherwise start
+with reasoning off. A model that lists no levels keeps low, medium and high; one
+that can't reason takes only none.
+
+Each time the catalogue loads, the app brings the levels of your saved models
+up to date, so models picked before a change get it too; when they already
+match, nothing is written. Möbius picks medium as a model's starting level when
+it has one, otherwise the lowest.
 
 Möbius sets a whole list aside when another provider already offers one of its
 models. If a change causes that, or Möbius can't confirm it uses the new list,

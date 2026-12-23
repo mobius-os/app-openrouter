@@ -38,15 +38,52 @@ export function newestModels(catalog, count = STARTER_COUNT) {
     .slice(0, count)
 }
 
+// The effort levels Möbius takes for a Responses model, lowest first: the
+// order its effort stepper shows them in. `none` (reasoning off) is left out
+// for a model that reasons: Möbius starts a model at medium, or at its lowest
+// level when it has no medium, so offering `none` would turn reasoning off by
+// default for models such as DeepSeek's (none, low, high, max).
+const EFFORT_SCALE = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+const BASIC_EFFORTS = ['low', 'medium', 'high']
+
+// The levels one model accepts. OpenRouter lists them per model as
+// `reasoning.supported_efforts` (Claude Opus lists low to max).
+// A model that lists none of them (no `reasoning`, or `null`, meaning every
+// gateway level) keeps the basic three; one that can't reason takes only `none`.
+export function effortLevels(m) {
+  if (!(m.supported_parameters || []).includes('reasoning')) return ['none']
+  const listed = m.reasoning?.supported_efforts
+  if (!Array.isArray(listed)) return BASIC_EFFORTS
+  const levels = EFFORT_SCALE.filter((level) => listed.includes(level))
+  return levels.length ? levels : BASIC_EFFORTS
+}
+
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i])
+
+// The saved pick with each model's effort levels as OpenRouter lists them now,
+// or null when nothing changed. Models missing from the catalogue keep theirs.
+export function refreshEfforts(pick, byId) {
+  if (!pick?.models?.length) return null
+  let changed = false
+  const models = pick.models.map((row) => {
+    const m = byId[row.id]
+    if (!m) return row
+    const levels = effortLevels(m)
+    if (sameList(row.effort_levels, levels)) return row
+    changed = true
+    return { ...row, effort_levels: levels }
+  })
+  return changed ? { ...pick, models } : null
+}
+
 // One OpenRouter catalogue row as a Möbius model entry.
 export function entryFromCatalog(m) {
-  const params = m.supported_parameters || []
   const windowSize = windowOf(m)
   const entry = {
     id: m.id,
     label: (m.name || m.id).replace(/^[^:]{1,40}:\s*/, '').slice(0, 100) || m.id,
     // Responses takes `none` for a model without reasoning.
-    effort_levels: params.includes('reasoning') ? ['low', 'medium', 'high'] : ['none'],
+    effort_levels: effortLevels(m),
     input_modalities: m.architecture?.input_modalities?.includes('image') ? ['text', 'image'] : ['text'],
   }
   if (windowSize >= 1024 && windowSize <= 10_000_000) entry.context_window = windowSize
