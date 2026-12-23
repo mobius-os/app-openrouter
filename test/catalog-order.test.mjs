@@ -1,5 +1,5 @@
-// Runs the real app against a stand-in Möbius whose catalogue answers are
-// released by hand, to check what overlapping catalogue reads leave saved.
+// Runs the real app, in one or two windows, against a stand-in Möbius that can
+// hold a request back, to check that older catalogue data never replaces newer.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
-const dom = new JSDOM('<div id="root"></div>', { url: 'https://mobius.test', pretendToBeVisual: true })
+const dom = new JSDOM('', { url: 'https://mobius.test', pretendToBeVisual: true })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
 const { default: React, act } = await import('react')
 const { createRoot } = await import('react-dom/client')
@@ -32,90 +32,193 @@ new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(app, ap
   (name) => ({ react: React, 'react/jsx-runtime': jsxRuntime })[name])
 const App = app.exports.default
 
-const OPUS = 'anthropic/claude-opus-5.6'
-const BASIC = ['low', 'medium', 'high'], FULL = ['low', 'medium', 'high', 'xhigh', 'max']
-const catalogue = (levels) => ({ data: [{ id: OPUS, name: 'Anthropic: Claude Opus 5.6', created: 1, context_length: 1_000_000,
-  supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: levels }, architecture: { output_modalities: ['text'] } }] })
+const OPUS = 'anthropic/claude-opus-5.6', GEMINI = 'google/gemini-helium', DEEPSEEK = 'deepseek/deepseek-v4.1'
+const BASIC = ['low', 'medium', 'high'], OLD = [...BASIC, 'xhigh'], NEW = [...OLD, 'max']
+const NAMES = { [OPUS]: 'Claude Opus 5.6', [GEMINI]: 'Gemini Helium', [DEEPSEEK]: 'DeepSeek V4.1' }
+const pickOf = (levels, ids = [OPUS]) => ({ models: ids.map((id) => ({ id, label: NAMES[id], effort_levels: levels })), default_model: ids[0] })
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
-const settled = () => act(() => new Promise((done) => setTimeout(done, 30)))
+// Does `step`, then lets the requests and screen updates it caused finish.
+const settled = (step) => act(async () => { step?.(); await new Promise((done) => setTimeout(done, 40)) })
 
-async function start(t, { savedLevels }) {
-  let file = { models: [{ id: OPUS, label: 'Claude Opus 5.6', effort_levels: savedLevels }], default_model: OPUS }
-  let version = 1
-  const reads = [], writes = [], asks = []
+// `openrouter.levels` is what OpenRouter lists for every model right now: a
+// catalogue read is answered from the moment it was made, however late the
+// answer arrives.
+function startMobius(t, saved) {
+  let file = saved, version = 1, asks = 0
+  const holds = [], openrouter = { levels: BASIC, reads: 0 }, writes = []
+  const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, name: NAMES[id], created: 9 - i, context_length: 1_000_000,
+    supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: openrouter.levels }, architecture: { output_modalities: ['text'] } })) })
+  const store = (init) => {
+    if (init.method !== 'PUT') return json(file, 200, { ETag: `"${version}"` })
+    if (init.headers['If-Match'] !== `"${version}"`) return json({}, 412)
+    file = JSON.parse(init.body); version++
+    writes.push(levels())
+    return new Response(null, { status: 204, headers: { ETag: `"${version}"` } })
+  }
+  const levels = () => Object.fromEntries(file.models.map((row) => [row.id, row.effort_levels]))
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const held = async (kind, who = init.headers.Authorization.slice(7)) => {
+      const i = holds.findIndex((h) => h.kind === kind && h.who === who)
+      return i < 0 ? null : new Promise((release) => { const [h] = holds.splice(i, 1); h.reached = true; h.let = release })
+    }
     if (url === '/api/models') return json({ providers: { 'app-1': file.models }, defaults: { 'app-1': file.default_model } })
     if (url.endsWith('/api/v1/key')) return json({ data: { usage: 0, limit: null } })
-    // Ignores the cancel signal, like an answer that was already on its way.
-    if (url.endsWith('/api/v1/models')) return new Promise((answer) => reads.push((...response) => answer(json(...response))))
-    if (url.startsWith('/api/storage/apps/1/')) {
-      if (init.method !== 'PUT') return json(file, 200, { ETag: `"${version}"` })
-      if (init.headers['If-Match'] !== `"${version}"`) return json({}, 412)
-      file = JSON.parse(init.body); version++
-      writes.push(file.models[0].effort_levels)
-      return new Response(null, { status: 204, headers: { ETag: `"${version}"` } })
+    if (url.endsWith('/api/v1/models')) {
+      // Ignores the cancel signal, like an answer that was already on its way.
+      openrouter.reads++
+      const answer = catalogue()
+      return await held('catalogue') || answer
     }
-    if (url === '/api/keys/requests') return json({ status: 'granted', sites_request: asks.push(1) === 1 ? 'pending' : 'granted' })
+    if (url.startsWith('/api/storage/apps/1/')) {
+      if (init.method === 'PUT') await held('save')
+      return store(init)
+    }
+    if (url === '/api/keys/requests') return json({ status: 'granted', sites_request: ++asks === 1 ? 'pending' : 'granted' })
     throw new Error(`unexpected request: ${url}`)
   })
-  const view = createRoot(document.getElementById('root'))
-  t.after(() => act(() => view.unmount()))
-  await act(() => view.render(React.createElement(App, { appId: 1, token: 'test' })))
-  await settled()
-  const press = async (label) => {
-    const button = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
-    await act(() => button.click())
-    await settled()
+  // Holds back window `who`'s next request of a kind until it is released, with
+  // its own answer or another one.
+  const hold = (who, kind) => {
+    const h = { who, kind }
+    holds.push(h)
+    return { release: async (answer) => { assert.ok(h.reached, `window ${who} never sent the ${kind} request`); await settled(() => h.let(answer)) } }
   }
-  const answer = async (read, ...response) => { reads[read](...response); await settled() }
-  assert.equal(reads.length, 1)
-  return { answer, press, reads, writes, saved: () => file.models[0].effort_levels }
-}
-
-// The first catalogue read is still waiting when Refresh starts the second.
-async function startTwoReads(t, options) {
-  const app = await start(t, options)
-  await app.press('Refresh')
-  assert.equal(app.reads.length, 2)
-  return app
+  const open = async (who) => {
+    const box = document.body.appendChild(document.createElement('div'))
+    const view = createRoot(box)
+    t.after(async () => { await act(() => view.unmount()); box.remove() })
+    await settled(() => view.render(React.createElement(App, { appId: 1, token: who })))
+    const press = async (label) => {
+      const button = [...box.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent.trim()) === label)
+      assert.ok(button && !button.disabled, `no "${label}" to press`)
+      await settled(() => button.click())
+    }
+    return { press, text: () => box.textContent }
+  }
+  return { openrouter, writes, levels, hold, open, saved: () => file }
 }
 
 test('a late answer from an older catalogue read never replaces newer effort levels', async (t) => {
-  const app = await startTwoReads(t, { savedLevels: BASIC })
-  await app.answer(1, catalogue(FULL))
-  assert.deepEqual(app.saved(), FULL)
-  await app.answer(0, catalogue(BASIC))
-  assert.deepEqual(app.saved(), FULL)
-  assert.deepEqual(app.writes, [FULL])
+  const { openrouter, hold, open, levels } = startMobius(t, pickOf(BASIC))
+  const older = hold('A', 'catalogue'), newer = hold('A', 'catalogue')
+  openrouter.levels = OLD
+  const a = await open('A')
+  openrouter.levels = NEW
+  await a.press('Refresh')
+  await newer.release()
+  assert.deepEqual(levels(), { [OPUS]: NEW })
+  await older.release()
+  assert.deepEqual(levels(), { [OPUS]: NEW })
 })
 
-test('an older catalogue read that answers first is not saved either', async (t) => {
-  const app = await startTwoReads(t, { savedLevels: BASIC })
-  await app.answer(0, catalogue(['low']))
-  assert.deepEqual(app.writes, [])
-  await app.answer(1, catalogue(FULL))
-  assert.deepEqual(app.writes, [FULL])
+test('an older catalogue read that answers first is not used either', async (t) => {
+  const { openrouter, writes, hold, open } = startMobius(t, pickOf(BASIC))
+  const older = hold('A', 'catalogue'), newer = hold('A', 'catalogue')
+  openrouter.levels = OLD
+  const a = await open('A')
+  openrouter.levels = NEW
+  await a.press('Refresh')
+  await older.release()
+  assert.deepEqual(writes, [])
+  await newer.release()
+  assert.deepEqual(writes, [{ [OPUS]: NEW }])
 })
 
 test('a late failure of an older catalogue read leaves the newer list on screen', async (t) => {
-  const app = await startTwoReads(t, { savedLevels: FULL })
-  await app.answer(1, catalogue(FULL))
-  await app.answer(0, {}, 503)
-  await app.press('Models')
-  assert.doesNotMatch(document.body.textContent, /Couldn't load OpenRouter's models/)
+  const { hold, open } = startMobius(t, pickOf(BASIC))
+  const older = hold('A', 'catalogue')
+  const a = await open('A')
+  await a.press('Refresh')
+  await older.release(json({}, 503))
+  await a.press('Models')
+  assert.doesNotMatch(a.text(), /Couldn't load OpenRouter's models/)
 })
 
 test('once the catalogue is allowed, a slow read is left to finish', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
-  const app = await start(t, { savedLevels: BASIC })
-  await app.answer(0, {}, 403, { 'X-Vault-Denied': '1' })
-  await app.press('Models')
-  await app.press('Allow the model list')
-  const nextCheck = async () => { t.mock.timers.tick(4000); await settled() }
-  await nextCheck()
-  assert.equal(app.reads.length, 2)
-  await nextCheck()
-  assert.equal(app.reads.length, 2)
-  await app.answer(1, catalogue(FULL))
-  assert.deepEqual(app.saved(), FULL)
+  const { openrouter, hold, open, levels } = startMobius(t, pickOf(BASIC))
+  const refused = hold('A', 'catalogue'), slow = hold('A', 'catalogue')
+  openrouter.levels = NEW
+  const a = await open('A')
+  await refused.release(json({}, 403, { 'X-Vault-Denied': '1' }))
+  await a.press('Models')
+  await a.press('Allow the model list')
+  for (let check = 0; check < 2; check++) {
+    await settled(() => t.mock.timers.tick(4000))
+    assert.equal(openrouter.reads, 2)
+  }
+  await slow.release()
+  assert.deepEqual(levels(), { [OPUS]: NEW })
+})
+
+test('two windows: an automatic save that lost the race never puts older levels back', async (t) => {
+  const { openrouter, writes, hold, open, levels } = startMobius(t, pickOf(BASIC))
+  const save = hold('A', 'save')
+  openrouter.levels = OLD
+  await open('A')
+  openrouter.levels = NEW
+  await open('B')
+  assert.deepEqual(levels(), { [OPUS]: NEW })
+  await save.release()
+  assert.deepEqual(writes, [{ [OPUS]: NEW }])
+})
+
+test('two windows: an automatic save that starts late never puts older levels back', async (t) => {
+  const { openrouter, writes, hold, open, saved } = startMobius(t, pickOf(BASIC, [OPUS, GEMINI]))
+  const edit = hold('A', 'save')
+  const a = await open('A')
+  openrouter.levels = OLD
+  await a.press('Models')
+  await a.press('Make Gemini Helium the default')   // held: A's next automatic save waits behind it
+  await a.press('Home')
+  await a.press('Refresh')
+  openrouter.levels = NEW
+  await open('B')
+  await edit.release()
+  const all = { [OPUS]: NEW, [GEMINI]: NEW }
+  assert.deepEqual(writes, [all, all])   // window B's levels, then window A's new default
+  assert.equal(saved().default_model, GEMINI)
+})
+
+for (const [edit, label, ids] of [
+  ['changing the default', 'Make Gemini Helium the default', [GEMINI, OPUS]],
+  ['removing a model', 'Remove Gemini Helium from your picker', [OPUS]],
+  ['adding a model', 'Add DeepSeek V4.1 to your picker', [OPUS, GEMINI, DEEPSEEK]],
+]) {
+  test(`two windows: ${edit} in an old window keeps the other models' newer levels`, async (t) => {
+    const { openrouter, open, levels, saved } = startMobius(t, pickOf(OLD, [OPUS, GEMINI]))
+    openrouter.levels = OLD
+    const a = await open('A')
+    openrouter.levels = NEW
+    await open('B')
+    await a.press('Models')
+    await a.press(label)
+    assert.deepEqual(saved().models.map((row) => row.id).sort(), [...ids].sort())
+    assert.equal(saved().default_model, edit === 'changing the default' ? GEMINI : OPUS)
+    assert.deepEqual(levels()[OPUS], NEW)
+  })
+}
+
+test('two windows: adding a model the other window already added keeps its row', async (t) => {
+  const { openrouter, open, levels } = startMobius(t, pickOf(OLD))
+  openrouter.levels = OLD
+  const a = await open('A')
+  openrouter.levels = NEW
+  const b = await open('B')
+  await b.press('Models')
+  await b.press('Add DeepSeek V4.1 to your picker')
+  await a.press('Models')
+  await a.press('Add DeepSeek V4.1 to your picker')
+  assert.deepEqual(levels(), { [OPUS]: NEW, [DEEPSEEK]: NEW })
+})
+
+test('two windows: “Use the newest 3” in an old window saves the levels listed now', async (t) => {
+  const { openrouter, open, levels } = startMobius(t, pickOf(OLD))
+  openrouter.levels = OLD
+  const a = await open('A')
+  openrouter.levels = NEW
+  await open('B')
+  await a.press('Models')
+  await a.press('Use the newest 3')
+  assert.deepEqual(levels(), { [OPUS]: NEW, [GEMINI]: NEW, [DEEPSEEK]: NEW })
 })

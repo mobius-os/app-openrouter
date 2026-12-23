@@ -85,7 +85,10 @@ that can't reason takes only none.
 
 Each time the catalogue loads, the app brings the levels of your saved models
 up to date, so models picked before a change get it too; when they already
-match, nothing is written. Möbius picks medium as a model's starting level when
+match, nothing is written. The levels it saves always come from a catalogue read
+made after reading your saved list, so a window that has been open for a while
+never puts older levels back. Adding, removing or changing the default leaves the
+other models' saved details alone. Möbius picks medium as a model's starting level when
 it has one, otherwise the lowest.
 
 Möbius sets a whole list aside when another provider already offers one of its
