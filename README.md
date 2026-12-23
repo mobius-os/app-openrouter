@@ -36,7 +36,8 @@ directly; Möbius records no cost for these models.
 
 A side menu (a segmented bar on narrow windows) has three pages:
 
-- **Home**: the connection, the key's spending and remaining limit.
+- **Home**: the connection, and a progress bar of the key's spending against its
+  limit (just the amount spent when the key has no limit).
 - **Models** (`Models.jsx`): works like openrouter.ai/models. One search box
   over name, maker and id covers **My models** (what the picker offers,
   default first) and **More on OpenRouter** (the rest of the tool-capable
