@@ -254,15 +254,26 @@ export default function App({ appId, token }) {
     }
   }, [token])
 
+  // Only the latest catalogue read counts: starting one cancels the read before
+  // it, so an older answer that arrives late never replaces a newer one, on
+  // screen or in the levels saved from it.
+  const catalogRead = useRef(null)
   const loadCatalog = useCallback(async () => {
+    catalogRead.current?.abort()
+    const { signal } = catalogRead.current = new AbortController()
     setCatalogState('loading')
     try {
-      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth })
-      if (res.headers.get('X-Vault-Denied')) { setCatalogState('refused'); return }
-      if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
-      setCatalog((await res.json()).data || [])
+      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth, signal })
+      const refused = res.headers.get('X-Vault-Denied')
+      if (!refused && !res.ok) throw new Error(`OpenRouter answered ${res.status}`)
+      const rows = refused ? [] : (await res.json()).data || []
+      signal.throwIfAborted()
+      if (refused) { setCatalogState('refused'); return }
+      setCatalog(rows)
       setCatalogState('ok'); setCatalogError(''); setCatalogAsk('')
-    } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
+    } catch (e) {
+      if (!signal.aborted) { setCatalogState('error'); setCatalogError(e.message) }
+    }
   }, [token])
 
   const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
@@ -449,7 +460,8 @@ export default function App({ appId, token }) {
     try {
       const body = await ask(CATALOG_REQUEST)
       const answer = body.sites_request || body.status
-      if (answer === 'granted') await loadCatalog()
+      // Stop asking once it is granted: another grant would restart this read.
+      if (answer === 'granted') { setCatalogAsk(''); await loadCatalog() }
       else setCatalogAsk(answer)
     } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
   }, [ask, loadCatalog])
