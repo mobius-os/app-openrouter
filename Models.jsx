@@ -24,6 +24,20 @@ const windowOf = (m) => Math.min(m.context_length || 0, m.top_provider?.context_
 // Only models that can call tools run in Möbius chats.
 export const usable = (m) => (m.supported_parameters || []).includes('tools') && WIRE_ID.test(m.id)
 
+// The makers whose newest models a fresh install starts with.
+const STARTER_MAKERS = new Set(['openai', 'anthropic', 'google', 'deepseek', 'qwen', 'moonshotai', 'z-ai', 'x-ai', 'minimax', 'mistralai', 'nvidia'])
+export const STARTER_COUNT = 3
+
+// The newest tool-capable models from those makers, newest first. Variants
+// (`:free`, `:batch`…) and `~` always-latest aliases are left out, so each
+// pick is a distinct model.
+export function newestModels(catalog, count = STARTER_COUNT) {
+  return catalog
+    .filter((m) => usable(m) && !m.id.includes(':') && STARTER_MAKERS.has(m.id.split('/')[0]))
+    .sort((a, b) => (b.created || 0) - (a.created || 0) || a.id.localeCompare(b.id))
+    .slice(0, count)
+}
+
 // One OpenRouter catalogue row as a Möbius model entry.
 export function entryFromCatalog(m) {
   const params = m.supported_parameters || []
@@ -36,14 +50,6 @@ export function entryFromCatalog(m) {
     input_modalities: m.architecture?.input_modalities?.includes('image') ? ['text', 'image'] : ['text'],
   }
   if (windowSize >= 1024 && windowSize <= 10_000_000) entry.context_window = windowSize
-  return entry
-}
-
-// A row Möbius already offers, kept as it is when it is not in the catalogue.
-export function entryFromRegistry(row) {
-  const entry = { id: row.id, label: row.label }
-  if (row.effort_levels?.length) entry.effort_levels = row.effort_levels
-  if (row.context_window) entry.context_window = row.context_window
   return entry
 }
 
@@ -211,8 +217,9 @@ function Check3({ checked, onChange, label, count }) {
 }
 
 // Asks before removing every model but the default: Möbius needs at least one,
-// and an empty list would quietly bring back the recommended models.
-function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
+// and an empty list would quietly bring back the manifest's models.
+function ConfirmRemoveAll({ open, onClose, onConfirm, ids, keep }) {
+  const count = ids.length - 1
   const ref = useRef(null)
   useEffect(() => {
     const dialog = ref.current
@@ -228,10 +235,10 @@ function ConfirmRemoveAll({ open, onClose, onConfirm, count, keep }) {
       onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div className="or-confirm-inner">
         <h2 id="or-ra-title">Remove all models?</h2>
-        <p>This removes {count} {count === 1 ? 'model' : 'models'} from your Möbius model picker. <strong>{keep}</strong> stays, because Möbius needs at least one OpenRouter model. You can add models back at any time.</p>
+        <p>This removes {count} {count === 1 ? 'model' : 'models'} from your Möbius model picker. <strong>{keep?.label}</strong> stays, because Möbius needs at least one OpenRouter model. You can add models back at any time.</p>
         <div className="or-confirm-actions">
           <button type="button" className="or-btn" onClick={() => ref.current.close()}>Cancel</button>
-          <button type="button" className="or-btn is-strong" onClick={() => { ref.current.close(); onConfirm() }}>
+          <button type="button" className="or-btn is-strong" onClick={() => { ref.current.close(); onConfirm({ ids, keep: keep.id }) }}>
             <Trash width={18} height={18} /> Remove {count}
           </button>
         </div>
@@ -348,8 +355,8 @@ function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers,
   )
 }
 
-export function ModelsPage({ catalog, models, defaultModel, connected, canPick, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
-  catalogAsk, onAllowCatalog, notice, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
+export function ModelsPage({ catalog, models, defaultModel, connected, canPick, canReset, saving, modelsError, onRetryModels, catalogState, catalogError, onRetryCatalog,
+  catalogAsk, onAllowCatalog, onAdd, onRemove, onDefault, onReset, onRemoveAll, onConnect }) {
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
   const [sort, setSort] = useState('newest')
@@ -428,6 +435,14 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
   const narrowed = tokenKey !== '' || active.length > 0
   const clearAll = () => { setQuery(''); setFilters(NO_FILTERS) }
 
+  // Why "Use the newest 3" is off, pointing at the control below that fixes it.
+  // Nothing while the catalogue loads: the button just comes on.
+  const resetBlocked = !connected || !canPick || !models || canReset ? ''
+    : catalogState === 'refused' ? `“Use the newest ${STARTER_COUNT}” needs OpenRouter's model list. Allow it under More on OpenRouter below.`
+    : catalogState === 'error' || (catalogState === 'ok' && !catalog.length) ? `“Use the newest ${STARTER_COUNT}” needs OpenRouter's model list. Press Try again under More on OpenRouter below.`
+    : catalogState === 'ok' ? `“Use the newest ${STARTER_COUNT}” is off: OpenRouter's list has fewer than ${STARTER_COUNT} models to start with right now.`
+    : ''
+
   const card = (c, compact) => (
     <ModelCard key={c.id} c={c} compact={compact} picked={pickedIds.has(c.id)} isDefault={c.id === defaultModel}
       editable={connected && canPick} saving={saving} full={full} onlyOne={picked.length <= 1}
@@ -442,7 +457,6 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
           ? `Your Möbius model picker holds up to ${MAX_MODELS} OpenRouter models. Search the catalogue to add more; only models that can use tools are listed, since Möbius chats need them.`
           : 'These OpenRouter models are in your Möbius model picker. Browse the rest of the catalogue below; only models that can use tools are listed, since Möbius chats need them.'}</p>
       </header>
-      {notice}
 
       <div className="or-mtools">
         <label className="or-search">
@@ -475,8 +489,9 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
           </button>
           {connected && canPick && models && (
             <div className="or-actions">
-              <button type="button" className="or-btn is-ghost" onClick={onReset} disabled={saving}>
-                <Undo width={18} height={18} /> Use recommended list
+              <button type="button" className="or-btn is-ghost" onClick={onReset} disabled={saving || !canReset}
+                aria-describedby={resetBlocked ? 'or-reset-why' : undefined}>
+                <Undo width={18} height={18} /> Use the newest {STARTER_COUNT}
               </button>
               <button type="button" className="or-btn is-ghost" onClick={() => setConfirmingRemoveAll(true)} disabled={saving || picked.length <= 1}>
                 <Trash width={18} height={18} /> Remove all
@@ -484,6 +499,7 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
             </div>
           )}
         </div>
+        {resetBlocked && <div id="or-reset-why" className="or-note"><Warning width={16} height={16} aria-hidden="true" /> <span>{resetBlocked}</span></div>}
         {mineOpen && (
           <div id="or-mine" className="or-cards">
             {modelsError && <Failed message={`Couldn't read your Möbius model list. ${modelsError}`} onRetry={onRetryModels} />}
@@ -545,7 +561,7 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
       </section>
 
       <ConfirmRemoveAll open={confirmingRemoveAll} onClose={() => setConfirmingRemoveAll(false)} onConfirm={onRemoveAll}
-        count={picked.length - 1} keep={pickedCards.find((c) => c.id === defaultModel)?.label || pickedCards[0]?.label} />
+        ids={picked.map((m) => m.id)} keep={pickedCards.find((c) => c.id === defaultModel) || pickedCards[0]} />
       <FilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} filters={filters} setFilters={setFilters} toggle={toggle}
         pool={pool} makers={makers} shown={others.length} />
     </div>

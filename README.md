@@ -54,20 +54,36 @@ A side menu (a segmented bar on narrow windows) has three pages:
 
 ## Choosing models
 
-`mobius.json` lists the recommended models (at most 32), and those are what
-the Möbius model picker offers. The Models page can also add any tool-capable
-OpenRouter model, remove models and pick the default, but those controls appear
-only when the manifest declares `model_provider.chosen_models`, which public
-Möbius does not support yet; without it the Models and Rankings pages only
-browse. Choosing models will move to Möbius's runtime model support
-(mobius-os/mobius#2594) once that lands.
+A fresh install starts with the three newest tool-capable models from
+well-known makers (OpenAI, Anthropic, Google, DeepSeek, Qwen, Moonshot, Z.ai,
+xAI, MiniMax, Mistral and NVIDIA), newest as the default. `mobius.json` lists
+the three that were newest when this version was published, and the first time
+the app loads OpenRouter's catalogue with a connected key, it saves the newest
+three at that moment as your pick. Variants such as `:free` and `:batch` are
+left out, so each pick is a distinct model.
+
+After that the list is yours. The manifest declares
+`model_provider.chosen_models: "chosen-models.json"`, so Möbius offers the
+models saved in that file of the app's storage instead of the manifest's list.
+The Models and Rankings pages add any tool-capable OpenRouter model (at most
+32), remove models and pick the default, and the app never replaces your pick
+by itself. **Use the newest 3** on the Models page starts over with the newest
+three at that moment. Each change is made to the pick saved in Möbius and is
+either saved at once or shown as failed; it is never queued for later. If your
+saved list can't be read, or no longer matches what you confirmed, nothing
+changes and the page says so.
+
+Möbius sets a whole list aside when another provider already offers one of its
+models. If a change causes that, or Möbius can't confirm it uses the new list,
+the app undoes the change and says so, unless another window has saved since. If
+every change is undone, **Use the newest 3** starts over.
 
 ## Known limits
 
 - OpenRouter's Responses API is stateless and still labelled beta; it rejects
   `store: true` and `previous_response_id`, which Möbius's engine does not send.
-- Free (`:free`) models come and go on OpenRouter. A recommended model that
-  OpenRouter withdraws stays in the picker until the app is updated.
+- Models come and go on OpenRouter. One it withdraws stays in your picker
+  until you remove it.
 - Möbius records no cost for app-provided models.
 
 ## Licence
