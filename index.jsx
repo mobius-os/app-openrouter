@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, STARTER_COUNT } from './Models.jsx'
+import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, STARTER_COUNT } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import manifest from './mobius.json'
 
@@ -45,15 +45,19 @@ const callPick = (appId, auth, init) => fetch(`/api/storage/apps/${appId}/${CHOS
   { cache: 'no-store', signal: AbortSignal.timeout(15_000), headers: auth, ...init })
 const putPick = (appId, auth, body, headers) => callPick(appId, auth, { method: 'PUT', headers: { ...auth, ...headers }, body })
 const versionOf = (res) => (res.headers.get('ETag') || '').replace(/^W\//, '')
+const indexById = (rows) => Object.fromEntries(rows.map((m) => [m.id, m]))
 const parsePick = (text) => { try { return JSON.parse(text) } catch { return {} } }
 
 // Changes the saved pick on the server, or throws. Nothing waits to sync later.
 // `change` gets the pick (null when none is saved) and returns the new one, or
 // null to leave it; it runs again on the newer pick when another window saved
-// first. This goes to the storage route directly because window.mobius.storage
-// queues a failed write and replaces it with the next one to the same file: an
-// unsynced pick would be lost unseen. Resolves to what it saved, as which
-// version, and the file it replaced; or to null.
+// first. A change that replaces saved rows with OpenRouter's data must read the
+// catalogue itself (`freshCatalog`), so every try's catalogue is newer than the
+// pick it replaces and an old window never undoes a newer one's save.
+// This goes to the storage route directly because window.mobius.storage queues a
+// failed write and replaces it with the next one to the same file: an unsynced
+// pick would be lost unseen. Resolves to what it saved, as which version, and
+// the file it replaced; or to null.
 async function updatePick(appId, auth, change) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const read = await callPick(appId, auth)
@@ -64,7 +68,7 @@ async function updatePick(appId, auth, change) {
     // Only a 404 or a saved `null` (see `settle`) means no pick. A damaged file is
     // `{}`: edits refuse it and the starter list never replaces it.
     const pick = file && parsePick(await file.text())
-    const next = change(pick)
+    const next = await change(pick)
     if (!next) return null
     const write = await putPick(appId, auth, JSON.stringify(next),
       { 'Content-Type': 'application/json', ...(file ? { 'If-Match': versionOf(read) } : { 'If-None-Match': '*' }) })
@@ -254,28 +258,52 @@ export default function App({ appId, token }) {
     }
   }, [token])
 
+  // OpenRouter's catalogue, or null when the vault refuses the read.
+  const readCatalog = async (signal) => {
+    const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth, signal })
+    if (res.headers.get('X-Vault-Denied')) return null
+    if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
+    return (await res.json()).data || []
+  }
+  // The catalogue as it is now, for a change that saves from it (see updatePick).
+  const freshCatalog = async () => {
+    const rows = await readCatalog(AbortSignal.timeout(30_000))
+    if (!rows) throw new Error('Möbius isn\'t letting this app read OpenRouter\'s model list')
+    return rows
+  }
+
+  // Only the latest catalogue read counts: starting one cancels the read before
+  // it, so an older answer that arrives late never replaces a newer one, on
+  // screen or in what this window saves.
+  const catalogRead = useRef(null)
   const loadCatalog = useCallback(async () => {
+    catalogRead.current?.abort()
+    const { signal } = catalogRead.current = new AbortController()
     setCatalogState('loading')
     try {
-      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth })
-      if (res.headers.get('X-Vault-Denied')) { setCatalogState('refused'); return }
-      if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
-      setCatalog((await res.json()).data || [])
+      const rows = await readCatalog(signal)
+      signal.throwIfAborted()
+      if (!rows) { setCatalogState('refused'); return }
+      setCatalog(rows)
       setCatalogState('ok'); setCatalogError(''); setCatalogAsk('')
-    } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
+    } catch (e) {
+      if (!signal.aborted) { setCatalogState('error'); setCatalogError(e.message) }
+    }
   }, [token])
 
-  const byId = Object.fromEntries(catalog.map((m) => [m.id, m]))
+  const byId = indexById(catalog)
 
   // Changes the saved pick, one change at a time. A save counts only once Möbius
   // offers it; otherwise it is undone. Resolves to whether the change went through.
+  // `auto` names a change the app makes by itself, as the start of its message
+  // if it fails.
   const changes = useRef(Promise.resolve())
-  const changePick = (change, { setup = false } = {}) => {
-    const failed = setup ? 'Couldn\'t set up your starting models' : 'Couldn\'t save your models'
+  const changePick = (change, { auto = '' } = {}) => {
+    const failed = auto || 'Couldn\'t save your models'
     const run = async () => {
       setSaving(true); setNotice('')
-      // Automatic setup clears only its own message, never one about an edit.
-      setError((shown) => setup && !shown.startsWith(failed) ? shown : '')
+      // An automatic change clears only its own message, never one about an edit.
+      setError((shown) => auto && !shown.startsWith(failed) ? shown : '')
       try {
         await settle()   // an earlier save whose undo failed: never build on it
         unsettled.current = await updatePick(appId, auth, change)
@@ -342,7 +370,8 @@ export default function App({ appId, token }) {
   }
 
   // Every edit starts from the saved pick (the manifest's list only when there
-  // is none), never from the list on screen, which can lag behind it. `models`
+  // is none), never from the list on screen, which can lag behind it, and leaves
+  // the saved rows as they are: this window's catalogue may be old. `models`
   // gives the new rows and `preferred` the default, if it is among them. An
   // edit runs again on a newer pick, so it throws when that pick no longer
   // allows what the owner asked for.
@@ -353,11 +382,11 @@ export default function App({ appId, token }) {
     if (rows.length > MAX_MODELS) throw new Error(`your picker is full (${MAX_MODELS} models)`)
     if (!rows.length) throw new Error('Möbius needs at least one')
     return {
-      models: rows.map((row) => byId[row.id] ? entryFromCatalog(byId[row.id]) : row),
+      models: rows,
       default_model: rows.some((row) => row.id === preferred) ? preferred : rows[0].id,
     }
   })
-  const addModel = (m) => m && editPick((base) => ({ models: [...base.models.filter((row) => row.id !== m.id), entryFromCatalog(m)] }))
+  const addModel = (m) => m && editPick((base) => ({ models: base.models.some((row) => row.id === m.id) ? base.models : [...base.models, entryFromCatalog(m)] }))
   const removeModel = (id) => editPick((base) => ({ models: base.models.filter((row) => row.id !== id) }))
   const makeDefault = (id) => editPick((base) => {
     if (!base.models.some((row) => row.id === id)) throw new Error('that model is no longer in your picker, so your default stays as it was')
@@ -372,9 +401,16 @@ export default function App({ appId, token }) {
   })
   // The newest models to start from, or null until a catalogue read has given
   // enough of them: a failed or partial read must never replace a pick.
-  const newest = catalogState === 'ok' ? newestModels(catalog) : []
-  const starter = newest.length === STARTER_COUNT ? { models: newest.map(entryFromCatalog), default_model: newest[0].id } : null
-  const resetPick = () => starter && changePick(() => starter)
+  const starterFrom = (rows) => {
+    const newest = newestModels(rows)
+    return newest.length === STARTER_COUNT ? { models: newest.map(entryFromCatalog), default_model: newest[0].id } : null
+  }
+  const starter = catalogState === 'ok' ? starterFrom(catalog) : null
+  const resetPick = () => starter && changePick(async () => {
+    const fresh = starterFrom(await freshCatalog())
+    if (!fresh) throw new Error(`OpenRouter's list has fewer than ${STARTER_COUNT} models to start with right now`)
+    return fresh
+  })
 
   // Ask the vault; asking again is also how the app checks the answer.
   const ask = useCallback(async (keyRequest = KEY_REQUEST) => {
@@ -411,8 +447,21 @@ export default function App({ appId, token }) {
   useEffect(() => {
     if (!CAN_PICK || !starter || starterSettled.current) return
     starterSettled.current = true
-    changePick((pick) => pick ? null : starter, { setup: true })
+    changePick((pick) => pick ? null : starter, { auto: 'Couldn\'t set up your starting models' })
       .then((settled) => { starterSettled.current = settled })
+  }, [catalogState, catalog])
+
+  // Picked models keep the effort levels OpenRouter lists for them: each time
+  // the catalogue loads, the saved pick takes any changed levels (a model
+  // picked before the app read them had only low, medium and high). Nothing is
+  // written when they already match. When they don't, either side may be the old
+  // one, so the levels saved come from a fresh read. A failed save is tried at
+  // the next load.
+  const effortsChecked = useRef(null)
+  useEffect(() => {
+    if (!CAN_PICK || catalogState !== 'ok' || !catalog.length || effortsChecked.current === catalog) return
+    effortsChecked.current = catalog
+    changePick(async (pick) => refreshEfforts(pick, byId) && refreshEfforts(pick, indexById(await freshCatalog())), { auto: 'Couldn\'t update your models\' effort levels' })
   }, [catalogState, catalog])
 
   // While the owner is answering the key card, re-check every few seconds.
@@ -436,7 +485,8 @@ export default function App({ appId, token }) {
     try {
       const body = await ask(CATALOG_REQUEST)
       const answer = body.sites_request || body.status
-      if (answer === 'granted') await loadCatalog()
+      // Stop asking once it is granted: another grant would restart this read.
+      if (answer === 'granted') { setCatalogAsk(''); await loadCatalog() }
       else setCatalogAsk(answer)
     } catch (e) { setCatalogState('error'); setCatalogError(e.message) }
   }, [ask, loadCatalog])
