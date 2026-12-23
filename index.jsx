@@ -157,10 +157,14 @@ const CSS = `
   .or-btn.is-ghost { background: transparent; font-weight: 550; }
   .or-btn:disabled { opacity: 0.55; cursor: default; }
   .or-btn:focus-visible, .or-link:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: 2px; }
-  .or-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .or-stat { background: var(--surface-2); border-radius: 12px; padding: 12px 14px; }
-  .or-stat-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
-  .or-stat-value { font-size: 20px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .or-spend { display: grid; gap: 8px; }
+  .or-spend-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .or-spend-row strong { color: var(--text); font-size: 20px; font-weight: 650; }
+  .or-spend-bar { height: 10px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 14%, var(--surface)); }
+  .or-spend-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s ease; }
+  .or-spend-fill.is-high { background: var(--warning); }
+  .or-spend-fill.is-out { background: var(--danger); }
+  .or-spend-note { color: var(--muted); font-size: 13px; }
   .or-note { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--muted); line-height: 1.45; }
   .or-note svg { flex: none; margin-top: 2px; }
   .or-note.is-bad { color: var(--danger-text); }
@@ -182,7 +186,7 @@ const CSS = `
   .or-search input::-webkit-search-cancel-button { display: none; }
   .or-search-clear { width: 36px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
   .or-search-clear:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); }
-  @media (prefers-reduced-motion: reduce) { .or-dot.is-wait { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .or-dot.is-wait { animation: none; } .or-spend-fill { transition: none; } }
 `
 
 function Logo() {
@@ -193,6 +197,35 @@ function Logo() {
       <rect x="-90.9" y="-144.65" width="583" height="583" rx="127.5" fill="#252140" />
       <path fill="#C8FF00" d="M303.9475,17.19926c42.79734,0,77.48933,34.69327,77.48933,77.48933s-34.69199,77.48933-77.48933,77.48933l76.86166,76.86244c9.76367,9.76313,2.84903,26.45667-10.95697,26.45667h-220.88335c-71.32686,0-129.14889-57.82202-129.14889-129.14889S77.64197,17.19926,148.96884,17.19926h154.97866ZM148.96884,68.85881c-42.79607,0-77.48933,34.69327-77.48933,77.48933s34.69327,77.48933,77.48933,77.48933,77.48933-34.69327,77.48933-77.48933-34.69327-77.48933-77.48933-77.48933Z" />
     </svg>
+  )
+}
+
+const RESET_WINDOWS = { daily: 'today', weekly: 'this week', monthly: 'this month' }
+
+// The key's spending against its limit. `usage` is all-time while a limit can
+// reset daily, weekly or monthly, so the bar follows what the limit has left.
+function Spending({ account }) {
+  const { limit, limit_reset: reset } = account
+  const total = account.usage || 0
+  if (limit == null) {
+    return <div className="or-spend-row"><span><strong>{usd.format(total)}</strong> spent</span><span>No limit on this key</span></div>
+  }
+  const left = account.limit_remaining
+  const spent = limit - left
+  const percent = limit > 0 ? (spent / limit) * 100 : 100
+  const level = left <= 0 ? ' is-out' : percent >= 80 ? ' is-high' : ''
+  return (
+    <div className="or-spend">
+      <div className="or-spend-row">
+        <span><strong>{usd.format(spent)}</strong> spent{RESET_WINDOWS[reset] ? ` ${RESET_WINDOWS[reset]}` : ''}</span>
+        <span>{usd.format(left)} left of {usd.format(limit)}</span>
+      </div>
+      <div className="or-spend-bar" role="meter" aria-label="Key limit used" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={Math.round(percent)} aria-valuetext={`${usd.format(spent)} of ${usd.format(limit)} spent`}>
+        <div className={`or-spend-fill${level}`} style={{ width: `${percent}%`, minWidth: percent > 0 ? 10 : 0 }} />
+      </div>
+      {RESET_WINDOWS[reset] && <div className="or-spend-note">Resets {reset} · {usd.format(total)} spent in total</div>}
+    </div>
   )
 }
 
@@ -593,12 +626,7 @@ export default function App({ appId, token }) {
                   </ol>
                 )}
 
-                {connected && account && (
-                  <div className="or-stats">
-                    <div className="or-stat"><div className="or-stat-label">Spent with this key</div><div className="or-stat-value">{usd.format(account.usage || 0)}</div></div>
-                    <div className="or-stat"><div className="or-stat-label">Limit left</div><div className="or-stat-value">{account.limit == null ? 'No limit' : usd.format(account.limit_remaining ?? 0)}</div></div>
-                  </div>
-                )}
+                {connected && account && <Spending account={account} />}
 
                 {error && <div className="or-note is-bad"><Warning width={16} height={16} /> {error}</div>}
                 {connected && catalogState === 'refused' && (

@@ -45,7 +45,7 @@ const settled = (step) => act(async () => { step?.(); await new Promise((done) =
 // answer arrives.
 function startMobius(t, saved) {
   let file = saved, version = 1, asks = 0
-  const holds = [], openrouter = { levels: BASIC, reads: 0 }, writes = []
+  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null } }, writes = []
   const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, name: NAMES[id], created: 9 - i, context_length: 1_000_000,
     supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: openrouter.levels }, architecture: { output_modalities: ['text'] } })) })
   const store = (init) => {
@@ -62,7 +62,7 @@ function startMobius(t, saved) {
       return i < 0 ? null : new Promise((release) => { const [h] = holds.splice(i, 1); h.reached = true; h.let = release })
     }
     if (url === '/api/models') return json({ providers: { 'app-1': file.models }, defaults: { 'app-1': file.default_model } })
-    if (url.endsWith('/api/v1/key')) return json({ data: { usage: 0, limit: null } })
+    if (url.endsWith('/api/v1/key')) return json({ data: openrouter.key })
     if (url.endsWith('/api/v1/models')) {
       // Ignores the cancel signal, like an answer that was already on its way.
       openrouter.reads++
@@ -93,7 +93,7 @@ function startMobius(t, saved) {
       assert.ok(button && !button.disabled, `no "${label}" to press`)
       await settled(() => button.click())
     }
-    return { press, text: () => box.textContent }
+    return { press, text: () => box.textContent, meter: () => box.querySelector('[role="meter"]') }
   }
   return { openrouter, writes, levels, hold, open, saved: () => file }
 }
@@ -221,4 +221,22 @@ test('two windows: “Use the newest 3” in an old window saves the levels list
   await a.press('Models')
   await a.press('Use the newest 3')
   assert.deepEqual(levels(), { [OPUS]: NEW, [GEMINI]: NEW, [DEEPSEEK]: NEW })
+})
+
+test('Home shows spending against the limit, for the window the limit resets on', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  const a = await open('A')
+  assert.equal(a.meter(), null)
+  assert.match(a.text(), /No limit on this key/)
+
+  openrouter.key = { usage: 120, limit: 50, limit_remaining: 37.5, limit_reset: 'monthly' }
+  await a.press('Refresh')
+  assert.equal(a.meter().getAttribute('aria-valuenow'), '25')
+  assert.match(a.text(), /\$12\.50 spent this month\$37\.50 left of \$50\.00/)
+  assert.match(a.text(), /\$120\.00 spent in total/)
+
+  openrouter.key = { usage: 50.2, limit: 50, limit_remaining: 0, limit_reset: null }
+  await a.press('Refresh')
+  assert.equal(a.meter().getAttribute('aria-valuenow'), '100')
+  assert.doesNotMatch(a.text(), /in total/)
 })
