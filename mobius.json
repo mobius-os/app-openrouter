@@ -23,5 +23,39 @@
       {"id": "anthropic/claude-sonnet-5.6", "label": "Claude Sonnet 5.6", "effort_levels": ["low", "medium", "high", "xhigh", "max"], "context_window": 1000000, "input_modalities": ["text", "image"]},
       {"id": "google/gemini-helium", "label": "Gemini Helium", "effort_levels": ["minimal", "low", "medium", "high", "xhigh"], "context_window": 1048576, "input_modalities": ["text", "image"]}
     ]
+  },
+  "store": {
+    "category": "developer",
+    "tagline": "Use OpenRouter's models with one key.",
+    "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+    "keywords": [
+      "openrouter",
+      "models",
+      "model provider",
+      "llm",
+      "gpt",
+      "claude",
+      "gemini",
+      "deepseek",
+      "qwen",
+      "rankings"
+    ],
+    "screenshots": [
+      {
+        "src": "static/store/openrouter-picker-screen.webp",
+        "alt": "Möbius chat menu with OpenRouter's GPT-6.2 Sol chosen as the chat's model, above more OpenRouter models",
+        "label": "Pick an OpenRouter model for any chat."
+      },
+      {
+        "src": "static/store/openrouter-models-screen.webp",
+        "alt": "OpenRouter Models page listing the models in the Möbius picker with context, prices and input types",
+        "label": "See every model in your picker with live prices."
+      },
+      {
+        "src": "static/store/openrouter-rankings-screen.webp",
+        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+        "label": "Check which models people use most this week."
+      }
+    ]
   }
 }
