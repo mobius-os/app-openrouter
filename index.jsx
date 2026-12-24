@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowRotateCw, ArrowUpRight, Brain, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
 import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, STARTER_COUNT } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import manifest from './mobius.json'
@@ -538,10 +538,18 @@ export default function App({ appId, token }) {
     setBusy(false)
   }
 
+  // Möbius's own sheet over the app: which of these models its picker shows and
+  // which one runs background tasks. An older Möbius has these in Settings instead.
+  const hasControls = typeof window.mobius?.modelControls?.open === 'function'
+  const openControls = async () => {
+    setError('')
+    try { await window.mobius.modelControls.open() } catch (e) { setError(e.message) }
+  }
+
   let dot = '', title, sub
   if (keyState === 'checking' && !error) { title = 'Checking your connection…'; sub = '' }
   else if (keyState === 'failed') { dot = 'is-bad'; title = 'Couldn\'t check your connection'; sub = `${keyError}. Your key may be fine: check again in a moment.` }
-  else if (connected) { dot = 'is-on'; title = 'Connected'; sub = 'Pick an OpenRouter model from the model picker in any chat, or for helpers and background work in Settings.' }
+  else if (connected) { dot = 'is-on'; title = 'Connected'; sub = `Pick an OpenRouter model from the model picker in any chat, or for ${hasControls ? 'background work in Model settings' : 'helpers and background work in Settings'}.` }
   else if (request === 'pending') { dot = 'is-wait'; title = 'Waiting for your key'; sub = 'Paste your OpenRouter key in the Möbius card and allow it. This screen updates by itself.' }
   else if (keyState === 'rejected') { dot = 'is-bad'; title = 'OpenRouter rejected the key'; sub = 'The key may be deleted or disabled. Make a new one and replace it in Settings › Keys › openrouter.' }
   else if (request === 'granted') { dot = 'is-wait'; title = 'Key allowed — checking it'; sub = 'If this stays, press Check again.' }
@@ -644,6 +652,9 @@ export default function App({ appId, token }) {
                       {request === 'pending' ? <Clock width={18} height={18} /> : <Key width={18} height={18} />}
                       {request === 'pending' ? 'Waiting for the key…' : request === 'granted' ? 'Check again' : 'Connect OpenRouter'}
                     </button>
+                  )}
+                  {connected && hasControls && (
+                    <button className="or-btn" onClick={openControls} aria-haspopup="dialog"><Brain width={18} height={18} /> Model settings</button>
                   )}
                   {connected && (
                     <button className="or-btn" onClick={refresh}><ArrowRotateCw width={18} height={18} /> Refresh</button>

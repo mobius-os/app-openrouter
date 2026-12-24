@@ -240,3 +240,22 @@ test('Home shows spending against the limit, for the window the limit resets on'
   assert.equal(a.meter().getAttribute('aria-valuenow'), '100')
   assert.doesNotMatch(a.text(), /in total/)
 })
+
+test('Home opens Möbius\'s model controls where Möbius has them, and points to Settings where it does not', async (t) => {
+  const label = 'Model settings'
+  const older = await startMobius(t, pickOf(BASIC)).open('A')
+  assert.doesNotMatch(older.text(), new RegExp(label))
+  assert.match(older.text(), /or for helpers and background work in Settings\./)
+
+  let opened = 0, open = async () => { opened++; return true }
+  window.mobius = { modelControls: { open: () => open() } }
+  t.after(() => { delete window.mobius })
+  const newer = await startMobius(t, pickOf(BASIC)).open('B')
+  assert.match(newer.text(), /or for background work in Model settings\./)
+  await newer.press(label)
+  assert.equal(opened, 1)
+
+  open = async () => { throw new Error('Open this app in Möbius to manage its models.') }
+  await newer.press(label)
+  assert.match(newer.text(), /Open this app in Möbius to manage its models\./)
+})
