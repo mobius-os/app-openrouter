@@ -541,9 +541,16 @@ export default function App({ appId, token }) {
   // Möbius's own sheet over the app: which of these models its picker shows and
   // which one runs background tasks. An older Möbius has these in Settings instead.
   const hasControls = typeof window.mobius?.modelControls?.open === 'function'
+  // A key that couldn't be checked, or that OpenRouter rejected, is still allowed
+  // in Möbius, so background work may still be going to it: keep the way to move it.
+  const showControls = hasControls && (connected || keyState === 'failed' || keyState === 'rejected')
+  // Settles when the sheet closes; until then another press would only be refused.
+  const controlsOpen = useRef(false)
   const openControls = async () => {
+    if (controlsOpen.current) return
+    controlsOpen.current = true
     setError('')
-    try { await window.mobius.modelControls.open() } catch (e) { setError(e.message) }
+    try { await window.mobius.modelControls.open() } catch (e) { setError(e.message) } finally { controlsOpen.current = false }
   }
 
   let dot = '', title, sub
@@ -653,7 +660,7 @@ export default function App({ appId, token }) {
                       {request === 'pending' ? 'Waiting for the key…' : request === 'granted' ? 'Check again' : 'Connect OpenRouter'}
                     </button>
                   )}
-                  {connected && hasControls && (
+                  {showControls && (
                     <button className="or-btn" onClick={openControls} aria-haspopup="dialog"><Brain width={18} height={18} /> Model settings</button>
                   )}
                   {connected && (
