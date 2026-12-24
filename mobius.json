@@ -27,7 +27,7 @@
   "store": {
     "category": "developer",
     "tagline": "Use OpenRouter's models with one key.",
-    "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+    "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
     "keywords": [
       "openrouter",
       "models",
@@ -43,18 +43,23 @@
     "screenshots": [
       {
         "src": "static/store/openrouter-picker-screen.webp",
-        "alt": "Möbius chat menu with OpenRouter's GPT-6.2 Sol chosen as the chat's model, above more OpenRouter models",
-        "label": "Pick an OpenRouter model for any chat."
+        "alt": "Möbius chat menu with OpenRouter's Claude Opus 5.6 chosen as the chat's model and its five effort levels, set to Medium, above more OpenRouter models",
+        "label": "Pick an OpenRouter model and its effort level for any chat."
       },
       {
         "src": "static/store/openrouter-models-screen.webp",
-        "alt": "OpenRouter Models page listing the models in the Möbius picker with context, prices and input types",
-        "label": "See every model in your picker with live prices."
+        "alt": "OpenRouter Models page with the three models in the Möbius picker, buttons to add, remove or make one the default, and each model's context, prices and input types",
+        "label": "Choose which models are in your picker, with live prices."
       },
       {
         "src": "static/store/openrouter-rankings-screen.webp",
-        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
         "label": "Check which models people use most this week."
+      },
+      {
+        "src": "static/store/openrouter-home-screen.webp",
+        "alt": "OpenRouter Home page, connected, with a progress bar of sample spending: $18.50 spent this week and $31.50 left of a $50.00 weekly limit",
+        "label": "See how much of your key's limit you've used."
       }
     ]
   }
