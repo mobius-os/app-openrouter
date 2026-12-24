@@ -37,14 +37,50 @@ directly; Möbius records no cost for these models.
 A side menu (a segmented bar on narrow windows) has three pages:
 
 - **Home**: the connection, and a progress bar of the key's spending against its
-  limit (just the amount spent when the key has no limit).
+  limit (just the amount spent when the key has no limit), with when it was last
+  read and a **Refresh** beside it, as in Möbius Settings. Below it, **Activity**
+  (`Dashboard.jsx`) shows spend, requests, tokens, cache hit rate and average
+  price for the last 7 or 30 days against the period before, tokens per day by
+  model, and the top models, keys and apps. OpenRouter's Analytics API
+  (`POST /api/v1/analytics/query`) takes only a management key, so this part
+  asks for a second vault key, `openrouter-activity`, that the app may send to
+  that one address; a read-only management key is enough.
 - **Models** (`Models.jsx`): works like openrouter.ai/models. One search box
   over name, maker and id covers **My models** (what the picker offers,
-  default first) and **More on OpenRouter** (the rest of the tool-capable
-  catalogue, sortable by newest, price, context or name). **Filters** narrows
+  Möbius's fallback first) and **More on OpenRouter** (the rest of the tool-capable
+  catalogue). Both are tables with one line per model: maker mark
+  (`Logos.jsx`), name, input and output price, context and release date (days
+  ago within a month, months ago within a year, then the date), plus
+  **speed** and **uptime** where the page is wide enough (the model's own
+  screen always has them). Both are what a typical request gets: each provider
+  counts by the requests it answered in the last 30 minutes. The
+  column headings sort each table on its own, or a menu does on narrow windows
+  (a third press returns My models to the picker's order), both tables fold away,
+  and pressing a row opens that model's own screen: description, id, all its
+  prices, context, inputs, reasoning levels and actions. Back returns to the
+  same place in the list.
+  **Filters** narrows
   More on OpenRouter by what a model reads, context size, input price,
-  features and maker. Only models that can call tools are listed, because
-  Möbius chats need them.
+  features and maker; beside it, a **Free** switch leaves only free models. A **shield** after a name is OpenRouter's privacy mark: green when at
+  least one of the model's providers has zero data retention (no training on
+  prompts, nothing kept), orange with an exclamation mark when prompts may be kept but
+  at least one provider doesn't train on them, red with the same mark when
+  prompts may be used for training. When the best providers keep prompts only to
+  prevent abuse there is no shield, just the Privacy line. It says what is available, not which provider answers a chat;
+  the model's Privacy line counts the providers and links to the OpenRouter
+  setting that insists on them. This comes from OpenRouter's public
+  `GET /api/v1/endpoints/zdr` and `GET /api/v1/models/<id>/endpoints`, read
+  through Möbius's proxy without the key. Logging and training aren't in the
+  documented API, so for models outside that list the app reads the feed behind
+  OpenRouter's own model pages (`/api/frontend/v1/stats/endpoint`), only for
+  models on screen, or for every such model when the **data retention**
+  filter (three shields beside Filters; pressing the chosen one again clears it) is set to orange or red, or
+  for every listed model when the list is sorted by speed or uptime. Speed comes
+  from the same feed, uptime from `GET /api/v1/models/<id>/endpoints`; if that
+  feed changes, speed and the orange and red shields disappear. When the list can't be read there are
+  no shields and that filter is off. Only models that can call tools are listed, because
+  Möbius chats need them, and not batch versions, which OpenRouter takes only as
+  bulk jobs.
 - **Rankings** (`Rankings.jsx`): mirrors openrouter.ai/rankings from
   OpenRouter's Data API with the same key: `GET /api/v1/datasets/rankings-daily`
   (top models by tokens over this week or month, compared with the period
@@ -57,7 +93,7 @@ A side menu (a segmented bar on narrow windows) has three pages:
 
 A fresh install starts with the three newest tool-capable models from
 well-known makers (OpenAI, Anthropic, Google, DeepSeek, Qwen, Moonshot, Z.ai,
-xAI, MiniMax, Mistral and NVIDIA), newest as the default. `mobius.json` lists
+xAI, MiniMax, Mistral and NVIDIA), newest first. `mobius.json` lists
 the three that were newest when this version was published, and the first time
 the app loads OpenRouter's catalogue with a connected key, it saves the newest
 three at that moment as your pick. Variants such as `:free` and `:batch` are
@@ -67,12 +103,12 @@ After that the list is yours. The manifest declares
 `model_provider.chosen_models: "chosen-models.json"`, so Möbius offers the
 models saved in that file of the app's storage instead of the manifest's list.
 The Models and Rankings pages add any tool-capable OpenRouter model (at most
-32), remove models and pick the default, and the app never changes which
-models you picked by itself. **Use the newest 3** on the Models page starts
-over with the newest three at that moment. Each change is made to the pick saved in Möbius and is
+32) and remove models, and the app never changes which models you picked by
+itself. Möbius needs one of them to fall back to when OpenRouter is used
+without a chosen model; that is the first under My models, and the next one
+takes over if you remove it. Each change is made to the pick saved in Möbius and is
 either saved at once or shown as failed; it is never queued for later. If your
-saved list can't be read, or no longer matches what you confirmed, nothing
-changes and the page says so.
+saved list can't be read, nothing changes and the page says so.
 
 ### Effort levels
 
@@ -88,14 +124,13 @@ Each time the catalogue loads, the app brings the levels of your saved models
 up to date, so models picked before a change get it too; when they already
 match, nothing is written. The levels it saves always come from a catalogue read
 made after reading your saved list, so a window that has been open for a while
-never puts older levels back. Adding, removing or changing the default leaves the
+never puts older levels back. Adding or removing a model leaves the
 other models' saved details alone. Möbius picks medium as a model's starting level when
 it has one, otherwise the lowest.
 
 Möbius sets a whole list aside when another provider already offers one of its
 models. If a change causes that, or Möbius can't confirm it uses the new list,
-the app undoes the change and says so, unless another window has saved since. If
-every change is undone, **Use the newest 3** starts over.
+the app undoes the change and says so, unless another window has saved since.
 
 ## Known limits
 

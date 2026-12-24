@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client')
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const icons = new Set()
-for (const file of ['index.jsx', 'Models.jsx', 'Rankings.jsx']) {
+for (const file of ['index.jsx', 'Models.jsx', 'Rankings.jsx', 'Dashboard.jsx']) {
   const names = (await readFile(root + file, 'utf8')).match(/import \{([^}]+)\} from '@openai\/apps-sdk-ui\/components\/Icon'/)?.[1] || ''
   for (const name of names.split(',')) if (name.trim()) icons.add(name.trim())
 }
@@ -37,6 +37,13 @@ const BASIC = ['low', 'medium', 'high'], OLD = [...BASIC, 'xhigh'], NEW = [...OL
 const NAMES = { [OPUS]: 'Claude Opus 5.6', [GEMINI]: 'Gemini Helium', [DEEPSEEK]: 'DeepSeek V4.1' }
 const pickOf = (levels, ids = [OPUS]) => ({ models: ids.map((id) => ({ id, label: NAMES[id], effort_levels: levels })), default_model: ids[0] })
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
+// How wide the page is: narrow unless a test says otherwise.
+let pageWidth = 400
+dom.window.ResizeObserver = globalThis.ResizeObserver = class {
+  constructor(changed) { this.changed = changed }
+  observe() { this.changed([{ contentRect: { width: pageWidth } }]) }
+  disconnect() {}
+}
 // Does `step`, then lets the requests and screen updates it caused finish.
 const settled = (step) => act(async () => { step?.(); await new Promise((done) => setTimeout(done, 40)) })
 
@@ -45,8 +52,8 @@ const settled = (step) => act(async () => { step?.(); await new Promise((done) =
 // answer arrives.
 function startMobius(t, saved) {
   let file = saved, version = 1, asks = 0
-  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null } }, writes = []
-  const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, name: NAMES[id], created: 9 - i, context_length: 1_000_000,
+  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null }, activity: null, activityAsk: 'pending', zdr: null, providers: {}, policies: {}, prices: {}, endpoints: {}, created: {}, policyReads: [] }, writes = []
+  const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, canonical_slug: id, name: NAMES[id], created: openrouter.created[id] ?? 9 - i, pricing: openrouter.prices[id], endpoints: openrouter.endpoints[id], context_length: 1_000_000,
     supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: openrouter.levels }, architecture: { output_modalities: ['text'] } })) })
   const store = (init) => {
     if (init.method !== 'PUT') return json(file, 200, { ETag: `"${version}"` })
@@ -61,8 +68,19 @@ function startMobius(t, saved) {
       const i = holds.findIndex((h) => h.kind === kind && h.who === who)
       return i < 0 ? null : new Promise((release) => { const [h] = holds.splice(i, 1); h.reached = true; h.let = release })
     }
+    if (url.startsWith('/api/proxy?url=')) {
+      const path = decodeURIComponent(url.slice(15)).replace('https://openrouter.ai/api/', '')
+      if (path.startsWith('frontend/')) {
+        const id = new URLSearchParams(path.split('?')[1]).get('permaslug')
+        openrouter.policyReads.push(id)
+        return openrouter.policies[id] ? json({ data: openrouter.policies[id] }) : json({}, 404)
+      }
+      if (path === 'v1/endpoints/zdr') return openrouter.zdr ? json({ data: openrouter.zdr }) : json({}, 502)
+      const names = openrouter.providers[path.replace(/^v1\/models\/|\/endpoints$/g, '')]
+      return names ? json({ data: { endpoints: names.map((row) => typeof row === 'string' ? { provider_name: row } : row) } }) : json({}, 404)
+    }
     if (url === '/api/models') return json({ providers: { 'app-1': file.models }, defaults: { 'app-1': file.default_model } })
-    if (url.endsWith('/api/v1/key')) return json({ data: openrouter.key })
+    if (url.endsWith('/api/v1/key')) return await held('key') || json({ data: openrouter.key })
     if (url.endsWith('/api/v1/models')) {
       // Ignores the cancel signal, like an answer that was already on its way.
       openrouter.reads++
@@ -73,6 +91,12 @@ function startMobius(t, saved) {
       if (init.method === 'PUT') await held('save')
       return store(init)
     }
+    if (url.endsWith('/api/v1/analytics/query')) {
+      if (!openrouter.activity) return json({}, 403, { 'X-Vault-Denied': '1' })
+      const answer = openrouter.activity(JSON.parse(init.body))
+      return answer instanceof Response ? answer : json({ data: { data: answer, metadata: { truncated: false } } })
+    }
+    if (url === '/api/keys/requests' && JSON.parse(init.body).key === 'openrouter-activity') return json({ status: openrouter.activityAsk })
     if (url === '/api/keys/requests') return json({ status: 'granted', sites_request: ++asks === 1 ? 'pending' : 'granted' })
     throw new Error(`unexpected request: ${url}`)
   })
@@ -93,7 +117,19 @@ function startMobius(t, saved) {
       assert.ok(button && !button.disabled, `no "${label}" to press`)
       await settled(() => button.click())
     }
-    return { press, text: () => box.textContent, meter: () => box.querySelector('[role="meter"]') }
+    return { press, text: () => box.textContent, shield: (id) => box.querySelector(`[data-model="${id}"] .or-shield`)?.className.split('is-')[1],
+      point: (id, type) => settled(() => box.querySelector(`[data-model="${id}"] .or-shield`).dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true }))),
+      keep: (level) => settled(() => {
+        const button = box.querySelector(`[aria-label="Data retention"] .is-${level}`).closest('button')
+        assert.ok(!button.disabled, 'the data retention filter is off')
+        button.click()
+      }),
+      listed: (table = 'More on OpenRouter') => [...box.querySelectorAll(`table[aria-label="${table}"] [data-model]`)].map((el) => el.dataset.model),
+      heading: (table, name) => settled(() => [...box.querySelectorAll(`table[aria-label="${table}"] .or-sort`)].find((el) => el.textContent.trim() === name).click()),
+      cells: (id) => [...box.querySelector(`[data-model="${id}"]`).closest('tr').querySelectorAll('td')].map((td) => td.textContent),
+      loading: () => [...box.querySelectorAll('.or-wait')].map((el) => el.getAttribute('aria-label')),
+      tip: () => box.querySelector('.or-tip')?.textContent,
+      openModel: (id) => settled(() => box.querySelector(`[data-model="${id}"]`).click()), meter: () => box.querySelector('[role="meter"]') }
   }
   return { openrouter, writes, levels, hold, open, saved: () => file }
 }
@@ -169,19 +205,17 @@ test('two windows: an automatic save that starts late never puts older levels ba
   const a = await open('A')
   openrouter.levels = OLD
   await a.press('Models')
-  await a.press('Make Gemini Helium the default')   // held: A's next automatic save waits behind it
+  await a.press('Remove Gemini Helium from your picker')   // held: A's next automatic save waits behind it
   await a.press('Home')
   await a.press('Refresh')
   openrouter.levels = NEW
   await open('B')
   await edit.release()
-  const all = { [OPUS]: NEW, [GEMINI]: NEW }
-  assert.deepEqual(writes, [all, all])   // window B's levels, then window A's new default
-  assert.equal(saved().default_model, GEMINI)
+  assert.deepEqual(writes, [{ [OPUS]: NEW, [GEMINI]: NEW }, { [OPUS]: NEW }])   // window B's levels, then window A's removal
+  assert.equal(saved().default_model, OPUS)
 })
 
 for (const [edit, label, ids] of [
-  ['changing the default', 'Make Gemini Helium the default', [GEMINI, OPUS]],
   ['removing a model', 'Remove Gemini Helium from your picker', [OPUS]],
   ['adding a model', 'Add DeepSeek V4.1 to your picker', [OPUS, GEMINI, DEEPSEEK]],
 ]) {
@@ -194,10 +228,19 @@ for (const [edit, label, ids] of [
     await a.press('Models')
     await a.press(label)
     assert.deepEqual(saved().models.map((row) => row.id).sort(), [...ids].sort())
-    assert.equal(saved().default_model, edit === 'changing the default' ? GEMINI : OPUS)
+    assert.equal(saved().default_model, OPUS)
     assert.deepEqual(levels()[OPUS], NEW)
   })
 }
+
+test('removing the model Möbius falls back to hands that role to the next one', async (t) => {
+  const { open, saved } = startMobius(t, pickOf(BASIC, [OPUS, GEMINI]))
+  const a = await open('A')
+  await a.press('Models')
+  await a.press('Remove Claude Opus 5.6 from your picker')
+  assert.deepEqual(saved().models.map((row) => row.id), [GEMINI])
+  assert.equal(saved().default_model, GEMINI)
+})
 
 test('two windows: adding a model the other window already added keeps its row', async (t) => {
   const { openrouter, open, levels } = startMobius(t, pickOf(OLD))
@@ -212,22 +255,12 @@ test('two windows: adding a model the other window already added keeps its row',
   assert.deepEqual(levels(), { [OPUS]: NEW, [DEEPSEEK]: NEW })
 })
 
-test('two windows: “Use the newest 3” in an old window saves the levels listed now', async (t) => {
-  const { openrouter, open, levels } = startMobius(t, pickOf(OLD))
-  openrouter.levels = OLD
-  const a = await open('A')
-  openrouter.levels = NEW
-  await open('B')
-  await a.press('Models')
-  await a.press('Use the newest 3')
-  assert.deepEqual(levels(), { [OPUS]: NEW, [GEMINI]: NEW, [DEEPSEEK]: NEW })
-})
-
 test('Home shows spending against the limit, for the window the limit resets on', async (t) => {
   const { openrouter, open } = startMobius(t, pickOf(BASIC))
   const a = await open('A')
   assert.equal(a.meter(), null)
   assert.match(a.text(), /No limit on this key/)
+  assert.match(a.text(), /UsageChecked \d{1,2}(st|nd|rd|th) [A-Z][a-z]{2} \d{4}, \d\d:\d\dRefresh/)
 
   openrouter.key = { usage: 120, limit: 50, limit_remaining: 37.5, limit_reset: 'monthly' }
   await a.press('Refresh')
@@ -239,4 +272,234 @@ test('Home shows spending against the limit, for the window the limit resets on'
   await a.press('Refresh')
   assert.equal(a.meter().getAttribute('aria-valuenow'), '100')
   assert.doesNotMatch(a.text(), /in total/)
+})
+
+// A stand-in for OpenRouter's analytics: counts as strings, like the real one.
+const ACTIVITY = ({ dimensions, granularity, time_range }) => {
+  const early = Date.parse(time_range.end) < Date.now() - 864e5
+  const row = { total_usage: early ? 1 : 1.5, request_count: early ? '10' : '21', tokens_total: early ? '0' : '1880000', cache_hit_rate: 0.669 }
+  return [{ ...row, ...(granularity && { date__day: new Date().toISOString() }), ...(dimensions && { [dimensions[0]]: { model: OPUS, api_key_id: 'mobius key', app: 'Codex' }[dimensions[0]] }) }]
+}
+
+test('Home holds the place of Usage and Activity until the key is checked', async (t) => {
+  const { openrouter, hold, open } = startMobius(t, pickOf(BASIC))
+  openrouter.activity = ACTIVITY
+  const key = hold('C', 'key')
+  const a = await open('C')
+  assert.deepEqual(a.loading(), ['Loading your usage', 'Loading your activity'])
+  assert.doesNotMatch(a.text(), /Connect OpenRouter|Add credits/)
+  await key.release()
+  assert.deepEqual(a.loading(), [])
+  assert.match(a.text(), /No limit on this key.*Total spend/)
+})
+
+test('without a key, the placeholders give way to connecting one', async (t) => {
+  const { hold, open } = startMobius(t, pickOf(BASIC))
+  const key = hold('C', 'key')
+  const a = await open('C')
+  await key.release(json({}, 403, { 'X-Vault-Denied': '1' }))
+  assert.deepEqual(a.loading(), [])
+  assert.match(a.text(), /Not connected.*Connect OpenRouter/)
+  assert.doesNotMatch(a.text(), /Refresh/)
+})
+
+test('Home shows the activity once its own key is allowed, without disturbing the connection', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  const a = await open('A')
+  assert.match(a.text(), /Connect your activity/)
+  await a.press('Connect activity')
+  assert.match(a.text(), /Waiting for your key/)
+  assert.match(a.text(), /Connected/)
+
+  openrouter.activity = ACTIVITY; openrouter.activityAsk = 'granted'
+  await settled(() => t.mock.timers.tick(4000))
+  for (const shown of [/Total spend\$1\.50▲ 50%/, /Requests21▲ 110%/, /Tokens1\.9MNo prior data/, /Cache hit rate66\.9%/, /Average per 1M\$0\.7979/,
+    /Claude Opus 5\.6/, /mobius key/, /Codex/]) assert.match(a.text(), shown)
+})
+
+test('Home says when OpenRouter refuses the activity key, and tries again', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  openrouter.activity = () => json({}, 403)
+  const a = await open('B')
+  assert.match(a.text(), /OpenRouter refused the key/)
+  openrouter.activity = ACTIVITY
+  await a.press('Check again')
+  assert.match(a.text(), /Total spend/)
+})
+
+const keeps = (model_id, provider_name, safety_retention = false) => ({ model_id, provider_name, safety_retention })
+
+test('a shield shows the best privacy a model\'s providers offer, and its screen counts them', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC, [OPUS, GEMINI]))
+  // A provider listed twice for one model is still one provider.
+  openrouter.zdr = [keeps(GEMINI, 'Google', true), keeps(GEMINI, 'Google', true), keeps(DEEPSEEK, 'Friendli'), keeps(DEEPSEEK, 'OpenAI', true)]
+  openrouter.providers = { [GEMINI]: ['Google', 'Google', 'Google AI Studio'] }
+  const a = await open('A')
+  await a.press('Models')
+  assert.deepEqual([OPUS, GEMINI, DEEPSEEK].map(a.shield), [undefined, undefined, 'strict'])
+  await a.openModel(GEMINI)
+  assert.match(a.text(), /No zero data retention\. Kept only to prevent abuse at 1 of 2 providers/)
+  await a.press('Models')
+  await a.openModel(DEEPSEEK)   // its provider list can't be read: the count stands alone
+  assert.match(a.text(), /Zero data retention at 1 provider(?!s)/)
+  await a.press('Models')
+  await a.openModel(OPUS)
+  assert.match(a.text(), /No provider listed with zero data retention/)
+})
+
+test('without the privacy list nothing is claimed, and the models still work', async (t) => {
+  const { open } = startMobius(t, pickOf(BASIC))
+  const a = await open('A')
+  await a.press('Models')
+  assert.deepEqual([OPUS, GEMINI, DEEPSEEK].map(a.shield), [undefined, undefined, undefined])
+  await a.openModel(OPUS)
+  assert.match(a.text(), /PrivacyCouldn't be checked/)
+})
+
+const policy = (provider_name, data_policy, provider_info = {}) => ({ provider_name, data_policy, provider_info })
+
+test('an orange shield marks logged prompts, and a red one a model that trains on them', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC, [OPUS, GEMINI]))
+  openrouter.zdr = [keeps(DEEPSEEK, 'Friendli')]
+  openrouter.policies = {
+    [OPUS]: [policy('Anthropic', { training: false, retainsPrompts: true }), policy('Anthropic', { training: false, retainsPrompts: true }), policy('New', { training: false, retainsPrompts: true }, { isProvisional: true })],
+    [GEMINI]: [policy('Google', { training: true, retainsPrompts: true })],
+  }
+  const a = await open('A')
+  await a.press('Models')
+  assert.deepEqual([OPUS, GEMINI, DEEPSEEK].map(a.shield), ['logs', 'trains', 'strict'])
+  for (const [id, said] of [[OPUS, /^Prompts may be kept/], [GEMINI, /^May train on prompts/], [DEEPSEEK, /^Zero data retention/]]) {
+    await a.point(id, 'pointerover')
+    assert.match(a.tip(), said)
+    await a.point(id, 'pointerout')
+    assert.equal(a.tip(), undefined)
+  }
+  await a.openModel(OPUS)
+  assert.match(a.text(), /Prompts may be kept, but not used for training, at 1 of 2 providers/)
+  await a.press('Models')
+  await a.openModel(GEMINI)
+  assert.match(a.text(), /Prompts may be used for training at 1 of 1 provider(?!s)/)
+  assert.deepEqual(openrouter.policyReads.sort(), [OPUS, GEMINI])   // once each, and not for a model with a shield
+})
+
+test('the data retention filter lists the models with that shield, and says when some could not be checked', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  openrouter.zdr = [keeps(DEEPSEEK, 'Friendli')]
+  const a = await open('A')
+  await a.press('Models')
+  assert.deepEqual(a.listed(), [GEMINI, DEEPSEEK])
+  await a.keep('strict')
+  assert.deepEqual(a.listed(), [DEEPSEEK])
+  await a.keep('trains')
+  assert.deepEqual(a.listed(), [])
+  assert.match(a.text(), /1 model couldn't be checked|2 models couldn't be checked/)
+
+  // Leaving the page and coming back asks again for what failed.
+  openrouter.policies = { [OPUS]: [policy('Anthropic', { training: false, retainsPrompts: true })], [GEMINI]: [policy('Google', { training: true, retainsPrompts: true })] }
+  await a.press('Home')
+  await a.press('Models')
+  await a.keep('trains')
+  assert.deepEqual(a.listed(), [GEMINI])
+  assert.doesNotMatch(a.text(), /couldn't be checked/)
+  await a.keep('trains')   // pressed again
+  assert.deepEqual(a.listed(), [GEMINI, DEEPSEEK])
+})
+
+test('the Free switch lists only free models, together with the data retention filter', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  openrouter.prices = { [GEMINI]: { prompt: '0', completion: '0' }, [DEEPSEEK]: { prompt: '0.000001', completion: '0.000002' } }
+  openrouter.zdr = [keeps(DEEPSEEK, 'Friendli')]
+  const a = await open('A')
+  await a.press('Models')
+  await a.press('Free')
+  assert.deepEqual(a.listed(), [GEMINI])
+  await a.keep('strict')
+  assert.deepEqual(a.listed(), [])
+  await a.press('Clear search and filters')
+  assert.deepEqual(a.listed(), [GEMINI, DEEPSEEK])
+})
+
+test('speed and uptime count each provider by the requests it answers', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  const busy = (name, p50_throughput, n) => ({ ...policy(name, { training: false, retainsPrompts: true }), stats: { p50_throughput, throughput_request_count: n, request_count: n } })
+  openrouter.zdr = [keeps('other/model', 'Friendli')]
+  openrouter.policies = { [GEMINI]: [busy('Google', 100, 300), busy('Vertex', 200, 100), policy('Idle', { training: false, retainsPrompts: true })], [DEEPSEEK]: [busy('Friendli', 300, 10)] }
+  openrouter.providers = {
+    [GEMINI]: [{ provider_name: 'Google', uptime_last_1d: 100 }, { provider_name: 'Vertex', uptime_last_1d: 99.92 }, { provider_name: 'Idle', uptime_last_1d: 0 }],
+    [DEEPSEEK]: [{ provider_name: 'Friendli', uptime_last_1d: 83.16 }],
+  }
+  const narrow = await open('A')
+  await narrow.press('Models')
+  assert.equal(narrow.cells(GEMINI).length, 6)
+  await narrow.openModel(GEMINI)
+  assert.match(narrow.text(), /Speed125 tokens per second/)
+  assert.match(narrow.text(), /Uptime99\.9% over the last day/)   // 99.98, never rounded up to 100%
+
+  pageWidth = 1000
+  t.after(() => { pageWidth = 400 })
+  const wide = await open('B')
+  await wide.press('Models')
+  assert.deepEqual(wide.cells(GEMINI).slice(3, 5), ['125', '99.9%'])
+  assert.deepEqual(wide.cells(OPUS).slice(3, 5), ['—', '—'])   // couldn't be read
+  assert.deepEqual(wide.listed(), [GEMINI, DEEPSEEK])
+  await wide.heading('More on OpenRouter', 'Speed tok/s')
+  assert.deepEqual(wide.listed(), [DEEPSEEK, GEMINI])
+  await wide.heading('More on OpenRouter', 'Uptime')
+  assert.deepEqual(wide.listed(), [GEMINI, DEEPSEEK])
+})
+
+test('My models sorts on its own, and a third press restores the picker order', async (t) => {
+  const { open, saved } = startMobius(t, pickOf(BASIC, [OPUS, GEMINI, DEEPSEEK]))
+  const a = await open('A')
+  await a.press('Models')
+  const mine = () => a.listed('My models')
+  await a.heading('My models', 'Model')
+  assert.deepEqual(mine(), [OPUS, DEEPSEEK, GEMINI])
+  await a.heading('My models', 'Model')
+  assert.deepEqual(mine(), [GEMINI, DEEPSEEK, OPUS])
+  await a.heading('My models', 'Model')
+  assert.deepEqual(mine(), [OPUS, GEMINI, DEEPSEEK])
+  assert.deepEqual(saved().models.map((row) => row.id), [OPUS, GEMINI, DEEPSEEK])   // only the view changes
+})
+
+test('More on OpenRouter folds away, and a new filter unfolds it', async (t) => {
+  const { open } = startMobius(t, pickOf(BASIC))
+  const a = await open('A')
+  await a.press('Models')
+  await a.press('More on OpenRouter2')
+  assert.deepEqual(a.listed(), [])
+  assert.deepEqual(a.listed('My models'), [OPUS])
+  await a.press('More on OpenRouter2')
+  assert.deepEqual(a.listed(), [GEMINI, DEEPSEEK])
+  await a.press('More on OpenRouter2')
+  await a.press('Free')
+  assert.match(a.text(), /No models match with these filters/)
+})
+
+test('a model OpenRouter takes only as bulk jobs is not listed', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  openrouter.endpoints = { [GEMINI]: ['/api/v1/batches'], [DEEPSEEK]: ['/api/v1/chat/completions', '/api/v1/responses'] }
+  const a = await open('A')
+  await a.press('Models')
+  assert.deepEqual(a.listed(), [DEEPSEEK])
+})
+
+test('a release date reads as days, then months, then the date', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 24, 9) })
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  const a = await open('A')
+  const shown = async (...date) => {
+    openrouter.created = { [GEMINI]: new Date(...date).getTime() / 1000 }
+    await a.press('Home')
+    await a.press('Refresh')
+    await a.press('Models')
+    return a.cells(GEMINI).at(-2)
+  }
+  assert.equal(await shown(2026, 11, 24, 1), 'Today')
+  assert.equal(await shown(2026, 11, 23, 23), '1 d ago')
+  assert.equal(await shown(2026, 10, 25), '29 d ago')
+  assert.equal(await shown(2026, 10, 24), '1 m ago')
+  assert.equal(await shown(2025, 11, 25), '11 m ago')
+  assert.match(await shown(2025, 11, 24), /2025/)
 })
