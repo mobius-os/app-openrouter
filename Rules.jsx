@@ -289,6 +289,7 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
                       <div className="or-line-main">
                         <div className="or-line-title"><button type="button" className="or-row-open" onClick={() => show('key')} aria-haspopup="dialog">Key limit</button></div>
                         <div className="or-line-sub">{key.name}</div>
+                        {problem('key')}
                       </div>
                       <div className="or-line-side">
                         {key.limit == null ? <>No limit<br />{spend(key.usage)} spent</>

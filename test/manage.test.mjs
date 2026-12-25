@@ -182,6 +182,20 @@ test('a change the key may not make, on a key that still works, is said beside i
   assert.match(alert(a), /This wasn't saved: the app may not use the key for it\./)
 })
 
+test('a key limit that fails after its pop-up was closed still says so', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  let answer
+  const later = new Promise((done) => { answer = done })
+  or.refuse = () => later.then(() => json({}, 502))
+  await a.press('Key limit')
+  await type(a, 'Spending limit', '30')
+  await a.press('Save')
+  await a.press('Close key limit')
+  assert.equal(alert(a), '')
+  await settled(answer)
+  assert.match(alert(a), /may have gone through/)
+})
+
 test('a locked key is told apart from a change that may have gone through', async (t) => {
   const { a, or } = await start(t, 'Rules')
   or.refuse = () => json({}, 423, { 'X-Vault-Denied': '1' })
