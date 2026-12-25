@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRotateCw, Check, Clock, Key, Plus, Warning } from '@openai/apps-sdk-ui/components/Icon'
 import { entryFromCatalog, MAKERS, usable } from './Models.jsx'
+import { borrow } from './vault.js'
 
 // OpenRouter's Data API (openrouter.ai/docs/cookbook/administration/data-api):
 // the public rankings behind openrouter.ai/rankings. It takes the same key,
 // on two more addresses the owner allows once (KEY_REQUEST in index.jsx).
-const BASE = '/api/keys/use/openrouter/openrouter.ai/api/v1/datasets'
+const BASE = '/api/v1/datasets'
 export const RANKING_PATHS = ['/api/v1/datasets/rankings-daily', '/api/v1/datasets/app-rankings']
 
 const RANGES = [{ id: 'week', label: 'This week', days: 7 }, { id: 'month', label: 'This month', days: 30 }]
 const TOP = 20
-const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-const pct = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
+export const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+export const pct = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 const whole = new Intl.NumberFormat(undefined)
 
 const iso = (d) => d.toISOString().slice(0, 10)
@@ -23,47 +24,55 @@ const cache = new Map()
 const HOUR = 3600_000
 
 class Refused extends Error {}
-async function getJson(url, headers) {
-  const hit = cache.get(url)
+async function getJson(path, token) {
+  const hit = cache.get(path)
   if (hit && Date.now() - hit.at < HOUR) return hit.body
-  const res = await fetch(url, { headers })
-  if (res.headers.get('X-Vault-Denied')) throw new Refused('not allowed')
+  const res = await borrow('openrouter', path, token)
+  if (!res) throw new Refused('not allowed')
   if (res.status === 429) throw new Error('OpenRouter allows 500 rankings requests a day. Try again later.')
   if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
   const body = await res.json()
-  cache.set(url, { at: Date.now(), body })
+  cache.set(path, { at: Date.now(), body })
   return body
 }
 
 export const RANKINGS_CSS = `
   .or-rk-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .or-rk-range { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-  .or-rk-range button { min-height: 40px; padding: 0 14px; border: 0; border-radius: 9px; background: none; color: var(--muted);
-    font: 600 14px var(--font); cursor: pointer; }
-  .or-rk-range button[aria-pressed="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
-  .or-rk-range button:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: -2px; }
-  .or-rk-card { display: grid; gap: 4px; }
-  .or-rk-card h2 { margin: 0; font-size: 17px; font-weight: 650; }
-  .or-rk-card > p { margin: 0 0 8px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .or-rk-range { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 9px; }
+  .or-rk-range button { min-height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--muted);
+    font: 500 13px var(--font); cursor: pointer; }
+  .or-rk-range button[aria-pressed="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); font-weight: 600; }
+  .or-rk-range button:focus-visible { outline: 2px solid var(--or-ring); outline-offset: -2px; }
+  .or-rk-head .or-btn { width: 34px; padding: 0; }
+  .or-rk-card { display: grid; gap: 2px; align-content: start; }
+  .or-rk-card h2 { margin: 0; font-size: 14.5px; font-weight: 600; }
+  .or-rk-card > p { margin: 0 0 6px; max-width: 780px; color: var(--muted); font-size: 13px; line-height: 1.45; }
   .or-rk-list { list-style: none; margin: 0; padding: 0; display: grid; }
-  .or-rk-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 0;
-    border-top: 1px solid var(--border); }
+  .or-rk-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 5px 10px; align-items: center; padding: 9px 0;
+    border-top: 1px solid var(--or-hair); }
   .or-rk-row:first-child { border-top: 0; }
-  .or-rk-n { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
-  .or-rk-name { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 620; font-size: 15px; overflow-wrap: anywhere; }
-  .or-rk-maker { color: var(--muted); font-weight: 450; font-size: 13px; }
-  .or-rk-val { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .or-rk-val small { display: block; color: var(--muted); font-size: 12px; }
-  .or-rk-bar { grid-column: 2 / -1; height: 6px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
-  .or-rk-bar span { display: block; height: 100%; border-radius: 4px; background: color-mix(in srgb, var(--accent) 75%, var(--surface-2)); }
-  .or-rk-acts { grid-column: 2 / -1; display: flex; gap: 6px; align-items: center; }
-  .or-rk-up { color: var(--green-text); }
-  .or-rk-down { color: var(--danger-text); }
-  .or-rk-new { color: var(--muted); }
-  .or-rk-more { justify-self: start; margin-top: 6px; }
-  .or-rk-source { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 2px; }
-  .or-rk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start; }
-  .or-rk-skel { height: 220px; border-radius: 12px; background: var(--surface-2); animation: or-pulse 1.6s ease-in-out infinite; }
+  .or-rk-n { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; }
+  .or-rk-name { min-width: 0; display: flex; align-items: baseline; gap: 1px 7px; flex-wrap: wrap; font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
+  .or-rk-maker { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+  .or-rk-val { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .or-rk-val small { color: var(--muted); font-size: 12px; }
+  .or-rk-bar { grid-column: 2 / -1; height: 3px; border-radius: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden; }
+  .or-rk-bar span { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--text) 50%, var(--bg)); }
+  /* The picker action sits at the end of its row, in a column of its own so the numbers line up. */
+  .or-rk-list.has-acts .or-rk-row { grid-template-columns: 20px minmax(0, 1fr) auto 84px; min-height: 47px; }
+  .or-rk-list.has-acts .or-rk-val small { min-width: 78px; text-align: right; }
+  .or-rk-list.has-acts .or-rk-bar { grid-column: 2 / 4; }
+  .or-rk-acts { grid-column: 4; grid-row: 1 / span 2; display: flex; justify-content: flex-end; align-items: center; }
+  .or-rk-more { justify-self: start; margin-top: 4px; }
+  .or-rk-source { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 0 2px; }
+  .or-rk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; align-items: start; }
+  .or-rk-skel { height: 220px; border-radius: 8px; background: var(--surface-2); animation: or-pulse 1.6s ease-in-out infinite; }
+  @media (pointer: coarse) { .or-rk-range button { min-height: 44px; } .or-rk-head .or-btn { width: 44px; } .or-rk-list.has-acts .or-rk-row { min-height: 58px; } }
+  @container or-main (max-width: 640px) {
+    .or-rk-list.has-acts .or-rk-val small { min-width: 0; }
+    .or-rk-val { flex-direction: column; align-items: flex-end; gap: 0; }
+    .or-rk-list.has-acts .or-rk-row { grid-template-columns: 18px minmax(0, 1fr) auto 76px; gap: 5px 8px; }
+  }
   @media (prefers-reduced-motion: reduce) { .or-rk-skel { animation: none; } }
 `
 
@@ -81,7 +90,6 @@ function Change({ now, before }) {
 }
 
 export function RankingsPage({ token, catalog, pickedIds, connected, canPick, full, saving, onAdd, askKey, onConnect }) {
-  const auth = { Authorization: `Bearer ${token}` }
   const [range, setRange] = useState('week')
   const [state, setState] = useState('loading')   // loading | ok | needed | pending | denied | error
   // Results and failures carry the period they were read for, and only the
@@ -102,8 +110,8 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
     const curStart = iso(daysAgo(days))
     try {
       const [rk, ap] = await Promise.all([
-        getJson(`${BASE}/rankings-daily?start_date=${iso(start)}&end_date=${iso(end)}`, auth),
-        getJson(`${BASE}/app-rankings?sort=popular&limit=${TOP}&start_date=${curStart}&end_date=${iso(end)}`, auth),
+        getJson(`${BASE}/rankings-daily?start_date=${iso(start)}&end_date=${iso(end)}`, token),
+        getJson(`${BASE}/app-rankings?sort=popular&limit=${TOP}&start_date=${curStart}&end_date=${iso(end)}`, token),
       ])
       if (request !== latest.current) return
       setResult({ days, rows: rk.data || [], curStart, apps: ap.data || [], asOf: rk.meta?.as_of || '' })
@@ -219,14 +227,14 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
                 {state === 'pending'
                   ? 'Allow the openrouter key on the two rankings addresses in Möbius (Settings › Keys › openrouter). This page updates by itself.'
                   : state === 'denied'
-                    ? 'The request was declined. You can ask again whenever you like.'
+                    ? 'The request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Allow rankings” here.'
                     : 'Rankings come from OpenRouter\'s Data API with the same key. Your key isn\'t allowed there yet: Möbius asks you once to add the two rankings addresses. Nothing is spent; the rankings are free.'}
               </div>
             </div>
           </div>
           <div className="or-actions">
             <button type="button" className="or-btn is-strong" onClick={allow} disabled={state === 'pending'}>
-              {state === 'pending' ? <Clock width={18} height={18} /> : <Key width={18} height={18} />}
+              {state === 'pending' ? <Clock width={16} height={16} /> : <Key width={16} height={16} />}
               {state === 'pending' ? 'Waiting for your OK…' : 'Allow rankings'}
             </button>
           </div>
@@ -250,7 +258,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
         <section className="or-card or-status" role="alert">
           <div className="or-note is-bad"><Warning width={16} height={16} /> Couldn't load the rankings for the last {days} days. {failed}</div>
           <div className="or-actions">
-            <button type="button" className="or-btn" onClick={retry}><ArrowRotateCw width={18} height={18} /> Try again</button>
+            <button type="button" className="or-btn" onClick={retry}><ArrowRotateCw width={16} height={16} /> Try again</button>
           </div>
         </section>
       )}
@@ -262,7 +270,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
         <p>By tokens processed on OpenRouter over the last {days} days{ranked ? `: ${compact.format(ranked.total)} in all` : ''}. OpenRouter names only each day's top 50 models, so each model counts the days it was in the top 50, and the change compares those days with the {days} days before.</p>
         {!ranked ? <div className="or-rk-skel" aria-label="Loading rankings" /> : (
           <>
-            <ol className="or-rk-list">
+            <ol className="or-rk-list has-acts">
               {shown.map((x, i) => {
                 const label = x.m ? entryFromCatalog(x.m).label : x.slug
                 const addable = canPick && x.m && usable(x.m)
@@ -364,7 +372,7 @@ function Head({ range, setRange, onRefresh }) {
             <button key={r.id} type="button" aria-pressed={range === r.id} onClick={() => setRange(r.id)}>{r.label}</button>
           ))}
         </div>
-        {onRefresh && <button type="button" className="or-btn is-ghost" onClick={onRefresh} aria-label="Refresh rankings"><ArrowRotateCw width={18} height={18} /></button>}
+        {onRefresh && <button type="button" className="or-btn is-ghost" onClick={onRefresh} aria-label="Refresh rankings"><ArrowRotateCw width={16} height={16} /></button>}
       </div>
     </header>
   )

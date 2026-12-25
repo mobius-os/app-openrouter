@@ -1,7 +1,7 @@
 {
   "id": "openrouter",
   "name": "OpenRouter",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
   "author": "mobius-os",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "icon": "icon.png",
   "offline_capable": false,
   "permissions": {},
-  "source_files": ["Models.jsx", "Rankings.jsx", "mobius.json"],
+  "source_files": ["Dashboard.jsx", "Logos.jsx", "Models.jsx", "Rankings.jsx", "mobius.json", "vault.js"],
   "model_provider": {
     "name": "OpenRouter",
     "protocol": "responses",

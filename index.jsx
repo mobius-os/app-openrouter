@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Brain, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, STARTER_COUNT } from './Models.jsx'
+import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, useRetention, useStats } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
+import { ACTIVITY_REQUEST, Dashboard, DASHBOARD_CSS } from './Dashboard.jsx'
+import { borrow, HOST } from './vault.js'
 import manifest from './mobius.json'
 
 // The vault key Möbius's model relay sends to OpenRouter. It must match
 // `model_provider.secret_name` in mobius.json.
 const KEY = 'openrouter'
-const HOST = 'openrouter.ai'
 const KEY_REQUEST = {
   key: KEY,
   reason: 'Sends your Möbius chats to the OpenRouter models you pick, and shows this key\'s spending, model prices and OpenRouter\'s public rankings.',
@@ -47,6 +48,12 @@ const putPick = (appId, auth, body, headers) => callPick(appId, auth, { method: 
 const versionOf = (res) => (res.headers.get('ETag') || '').replace(/^W\//, '')
 const indexById = (rows) => Object.fromEntries(rows.map((m) => [m.id, m]))
 const parsePick = (text) => { try { return JSON.parse(text) } catch { return {} } }
+
+const REFUSED = 'Möbius didn\'t accept the new list, most likely because another provider already offers one of its models'
+// The saved pick itself can't be used, so every edit of it would fail the same way.
+class UnusablePick extends Error {
+  constructor(problem, pick) { super(`${problem}. Start over replaces it with the models in your picker now`); this.pick = pick }
+}
 
 // Changes the saved pick on the server, or throws. Nothing waits to sync later.
 // `change` gets the pick (null when none is saved) and returns the new one, or
@@ -90,103 +97,121 @@ const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD
 
 const CSS = `
   * { box-sizing: border-box; }
-  .or-root { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); }
+  .or-root { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font);
+    --or-panel: color-mix(in srgb, var(--surface) 45%, var(--bg)); --or-hair: var(--border-light, var(--border)); --or-ring: var(--focus-edge, var(--accent)); }
   .or-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  .or-header { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: max(14px, env(safe-area-inset-top)) 36px 14px; }
-  .or-header::after { content: ''; position: absolute; left: 44px; right: 44px; bottom: 0; height: 1px; background: var(--border); }
-  .or-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .or-brand-name { font-size: 16px; font-weight: 650; letter-spacing: -.015em; white-space: nowrap; }
-  .or-logo { width: 34px; height: 34px; flex: none; }
-  .or-conn { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; }
-  .or-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
-    gap: 28px; padding-left: 44px; }
-  .or-main { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 22px 44px 48px 0; container: or-main / inline-size; }
-  .or-rail { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 22px 2px 20px; }
-  .or-rail-views { display: flex; flex-direction: column; gap: 2px; }
-  .or-rail-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px;
-    border: 0; border-radius: 10px; background: none; color: var(--text); font: 500 16px var(--font); text-align: left; cursor: pointer; text-decoration: none; }
-  @media (hover: hover) { .or-rail-item:hover { background: var(--surface-2); } }
-  .or-rail-item[aria-current] { background: var(--sel-fill, var(--surface-2)); font-weight: 650; }
+  .or-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px;
+    padding: max(8px, env(safe-area-inset-top)) 24px 8px; border-bottom: 1px solid var(--or-hair); }
+  .or-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .or-brand-name { font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+  .or-logo { width: 22px; height: 22px; flex: none; }
+  .or-conn { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .or-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    gap: 28px; padding-left: 14px; }
+  .or-main { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 20px 28px 48px 0; container: or-main / inline-size; }
+  .or-rail { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 14px 0 12px; }
+  .or-rail-views { display: flex; flex-direction: column; gap: 1px; }
+  .or-rail-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 4px 10px;
+    border: 0; border-radius: 9px; background: none; color: color-mix(in srgb, var(--text) 78%, var(--bg)); font: 400 14px var(--font);
+    text-align: left; cursor: pointer; text-decoration: none; }
+  @media (hover: hover) { .or-rail-item:hover { background: var(--hover-wash, var(--surface-2)); } }
+  .or-rail-item[aria-current] { background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--text); font-weight: 600; }
   .or-rail-item svg { color: var(--muted); flex: none; }
   .or-rail-item[aria-current] svg { color: var(--text); }
-  .or-rail-item:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: -2px; }
+  .or-rail-item:focus-visible { outline: 2px solid var(--or-ring); outline-offset: -2px; }
   .or-rail-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .or-rail-total { flex: none; padding-right: 7px; color: var(--muted); font: 500 14px/22px var(--font); font-variant-numeric: tabular-nums; }
-  .or-rail-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
-  .or-rail-foot .or-rail-item { font-size: 14px; color: var(--muted); }
-  .or-seg-bar { display: none; position: sticky; top: 0; z-index: 5; margin: 0 0 12px; padding: 8px 0 6px; background: var(--bg); }
-  .or-seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-  .or-seg button { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    min-height: 44px; padding: 0 6px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: 600 14px var(--font); cursor: pointer; }
-  .or-seg button[aria-pressed="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
-  .or-seg button:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: -2px; }
+  .or-rail-total { flex: none; color: var(--muted); font: 400 12px/18px var(--font); font-variant-numeric: tabular-nums; }
+  .or-seg-bar { display: none; position: sticky; top: 0; z-index: 5; margin: 0 0 12px; padding: 10px 0 6px; background: var(--bg); }
+  .or-seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; }
+  .or-seg button { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 34px; padding: 0 6px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 500 13px var(--font); cursor: pointer; }
+  .or-seg button[aria-pressed="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); font-weight: 600; }
+  .or-seg button:focus-visible { outline: 2px solid var(--or-ring); outline-offset: -2px; }
   @media (max-width: 980px) {
     .or-layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
-    .or-main { padding: 0 18px 48px; }
+    .or-main { padding: 0 16px 48px; }
     .or-rail { display: none; }
     .or-seg-bar { display: block; }
-    .or-header { padding: max(12px, env(safe-area-inset-top)) 18px 10px; }
-    .or-header::after { left: 18px; right: 18px; }
+    .or-header { padding: max(8px, env(safe-area-inset-top)) 16px 8px; }
   }
-  @media (max-width: 480px) { .or-conn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); } }
 
-  .or-wrap { max-width: 760px; display: grid; gap: 18px; }
-  .or-wrap.is-wide { max-width: 1120px; }
-  .or-page-head h1 { font-size: 22px; margin: 4px 0 6px; font-weight: 650; letter-spacing: -.01em; }
-  .or-page-head p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
-  .or-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
+  .or-wrap { max-width: 760px; display: grid; gap: 14px; }
+  .or-wrap.is-wide { max-width: 1040px; }
+  .or-page-head h1 { font-size: 18px; margin: 0 0 3px; font-weight: 600; letter-spacing: -.015em; }
+  .or-page-head p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+  .or-card { background: var(--or-panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
   .or-status { display: grid; gap: 14px; }
-  .or-status-top { display: flex; align-items: center; gap: 12px; }
-  .or-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--muted); }
-  .or-dot.is-on { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 20%, transparent); }
+  .or-status-top { display: flex; align-items: flex-start; gap: 11px; }
+  .or-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+  .or-status-top > div { flex: 1; min-width: 0; }
+  .or-home-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-top: 6px; }
+  .or-home-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  .or-checked { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .or-checked .or-btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
+  .or-status-top .or-dot { margin: 6px 1px 0; }
+  /* Stands in for a card that is loading. Usage's is as tall as its card, so nothing moves when it arrives. */
+  .or-wait { height: 96px; border-radius: 12px; background: var(--surface-2); animation: or-pulse 1.6s ease-in-out infinite; }
+  .or-wait.is-usage { height: calc(186px + var(--or-tap, 0px)); }
+  @container or-main (max-width: 560px) { .or-wait.is-usage { height: calc(223.5px + var(--or-tap, 0px)); } }
+  .or-dot.is-on { background: var(--green); }
   .or-dot.is-wait { background: var(--warning); animation: or-pulse 1.6s ease-in-out infinite; }
   .or-dot.is-bad { background: var(--danger); }
-  .or-conn .or-dot { width: 9px; height: 9px; box-shadow: none; }
+  .or-conn .or-dot { width: 7px; height: 7px; }
   @keyframes or-pulse { 50% { opacity: 0.35; } }
-  .or-status-title { font-weight: 650; font-size: 17px; }
-  .or-status-sub { color: var(--muted); font-size: 14px; line-height: 1.45; margin-top: 2px; }
-  .or-steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+  .or-status-title { font-weight: 600; font-size: 14.5px; line-height: 20px; }
+  .or-status-sub { color: var(--muted); font-size: 13px; line-height: 1.45; margin-top: 1px; }
+  .or-steps { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.55; }
   .or-steps li + li { margin-top: 4px; }
   .or-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-  .or-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-  .or-btn { min-height: 44px; padding: 0 18px; border-radius: 12px; font: inherit; font-weight: 650; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
-    background: var(--btn-fill, var(--surface-2)); border: 1px solid var(--btn-edge, var(--border)); color: var(--text); text-decoration: none; }
+  .or-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .or-btn { min-height: 34px; padding: 0 13px; border-radius: 8px; font: 600 13.5px var(--font); display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer;
+    background: var(--btn-fill, var(--surface-2)); border: 1px solid var(--btn-edge, var(--border)); color: var(--text); text-decoration: none; white-space: nowrap; }
+  .or-btn svg { flex: none; }
   .or-btn:hover { background: var(--btn-fill-hover, var(--surface-2)); }
   .or-btn.is-strong { background: var(--strong-fill, var(--text)); color: var(--strong-fg, var(--bg)); border-color: transparent; }
-  .or-btn.is-ghost { background: transparent; font-weight: 550; }
-  .or-btn:disabled { opacity: 0.55; cursor: default; }
-  .or-btn:focus-visible, .or-link:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: 2px; }
-  .or-spend { display: grid; gap: 8px; }
-  .or-spend-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-  .or-spend-row strong { color: var(--text); font-size: 20px; font-weight: 650; }
-  .or-spend-bar { height: 10px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 14%, var(--surface)); }
+  .or-btn.is-ghost { background: transparent; border-color: var(--border); font-weight: 500; }
+  .or-btn.is-ghost:hover { background: var(--hover-wash, var(--surface-2)); }
+  .or-btn.is-ghost svg { color: var(--muted); }
+  .or-btn:disabled { opacity: 0.5; cursor: default; }
+  .or-btn:focus-visible, .or-link:focus-visible { outline: 2px solid var(--or-ring); outline-offset: 2px; }
+  .or-spend { display: grid; gap: 7px; }
+  .or-spend-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .or-spend-row strong { color: var(--text); font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+  .or-spend-bar { height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 12%, var(--bg)); }
   .or-spend-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s ease; }
   .or-spend-fill.is-high { background: var(--warning); }
   .or-spend-fill.is-out { background: var(--danger); }
-  .or-spend-note { color: var(--muted); font-size: 13px; }
-  .or-note { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--muted); line-height: 1.45; }
+  .or-spend-note { color: var(--muted); font-size: 12.5px; }
+  .or-note { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--muted); line-height: 1.45; }
   .or-note svg { flex: none; margin-top: 2px; }
   .or-note.is-bad { color: var(--danger-text); }
   .or-toast { position: sticky; bottom: 12px; z-index: 6; max-width: 720px; margin: 18px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 8px 8px 8px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .28); }
-  .or-toast .or-search-clear { flex: none; width: 44px; height: 44px; }
-  .or-foot { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 2px; }
-  .or-chip { min-height: 36px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    padding: 5px 5px 5px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .28); }
+  .or-foot { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 0 2px; }
+  .or-chip { position: relative; min-height: 28px; padding: 0 10px; border-radius: 7px; font: 500 13px var(--font); display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
     background: transparent; border: 1px solid var(--border); color: var(--text); white-space: nowrap; }
-  .or-chip:hover { background: var(--surface-2); }
+  .or-chip svg { color: var(--muted); }
+  .or-chip:hover { background: var(--hover-wash, var(--surface-2)); }
   .or-chip:disabled { opacity: 0.5; cursor: default; }
-  .or-chip:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); outline-offset: 2px; }
-  .or-search { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 0 6px 0 12px; }
-  .or-search:focus-within { border-color: var(--focus-edge, var(--accent)); }
+  .or-chip:focus-visible { outline: 2px solid var(--or-ring); outline-offset: 2px; }
+  .or-search { display: flex; align-items: center; gap: 8px; background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 0 3px 0 11px; }
+  .or-search:focus-within { border-color: var(--or-ring); }
   .or-search > svg { color: var(--muted); flex: none; }
-  .or-search input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; outline: none; }
-  /* --muted on --surface-2 is ~4.45:1 in the light defaults; a little --text clears 4.5:1 in both modes. */
-  .or-search input::placeholder { color: color-mix(in srgb, var(--muted) 85%, var(--text)); opacity: 1; }
+  .or-search input { flex: 1; min-width: 0; min-height: 34px; padding: 0; border: 0; background: transparent; color: var(--text); font: 400 16px var(--font); outline: none; }
+  @media (hover: hover) and (pointer: fine) { .or-search input { font-size: 14px; } }
+  .or-search input::placeholder { color: var(--muted); opacity: 1; }
   .or-search input::-webkit-search-cancel-button { display: none; }
-  .or-search-clear { width: 36px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
-  .or-search-clear:focus-visible { outline: 2px solid var(--focus-edge, var(--accent)); }
-  @media (prefers-reduced-motion: reduce) { .or-dot.is-wait { animation: none; } .or-spend-fill { transition: none; } }
+  .or-search-clear { flex: none; width: 30px; height: 30px; border: 0; border-radius: 7px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+  .or-search-clear:focus-visible { outline: 2px solid var(--or-ring); }
+  /* A thumb gets full-size controls; a mouse gets Möbius's compact ones. */
+  @media (pointer: coarse) {
+    .or-wait { --or-tap: 10px; }   /* its button's extra height */
+    .or-seg button, .or-btn, .or-checked .or-btn, .or-rail-item, .or-search input { min-height: 44px; }
+    .or-search-clear { width: 44px; height: 44px; }
+    .or-chip { min-height: 34px; }
+    .or-chip::after { content: ''; position: absolute; inset: -6px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .or-dot.is-wait, .or-wait { animation: none; } .or-spend-fill { transition: none; } }
 `
 
 function Logo() {
@@ -198,6 +223,14 @@ function Logo() {
       <path fill="#C8FF00" d="M303.9475,17.19926c42.79734,0,77.48933,34.69327,77.48933,77.48933s-34.69199,77.48933-77.48933,77.48933l76.86166,76.86244c9.76367,9.76313,2.84903,26.45667-10.95697,26.45667h-220.88335c-71.32686,0-129.14889-57.82202-129.14889-129.14889S77.64197,17.19926,148.96884,17.19926h154.97866ZM148.96884,68.85881c-42.79607,0-77.48933,34.69327-77.48933,77.48933s34.69327,77.48933,77.48933,77.48933,77.48933-34.69327,77.48933-77.48933-34.69327-77.48933-77.48933-77.48933Z" />
     </svg>
   )
+}
+
+// When the key was last read, worded as in Möbius Settings: "24th Dec 2026, 15:56".
+const checkedLabel = (ms) => {
+  const at = new Date(ms), day = at.getDate()
+  const suffix = day > 10 && day < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][day % 10] || 'th'
+  const part = (options) => at.toLocaleString('en-GB', options)
+  return `Checked ${day}${suffix} ${part({ month: 'short' }).slice(0, 3)} ${part({ year: 'numeric' })}, ${part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
 }
 
 const RESET_WINDOWS = { daily: 'today', weekly: 'this week', monthly: 'this month' }
@@ -233,7 +266,35 @@ export default function App({ appId, token }) {
   const auth = { Authorization: `Bearer ${token}` }
   const [page, setPage] = useState('home')
   const mainRef = useRef(null)
-  const go = useCallback((id) => { setPage(id); mainRef.current?.scrollTo?.(0, 0) }, [])
+  // The model whose own screen is open on the Models page. Back closes it, to
+  // the same place in the list with that model's row focused again.
+  const [modelId, setModelId] = useState(null)
+  const modelNav = useRef(null)
+  const listPlace = useRef({ top: 0, id: null })
+  const closeModel = useCallback(() => { modelNav.current?.close(); modelNav.current = null; setModelId(null) }, [])
+  const openModel = async (id) => {
+    const place = { top: mainRef.current?.scrollTop || 0, id }
+    const show = () => { listPlace.current = place; setPage('models'); setModelId(id) }
+    if (!window.mobius?.nav) { show(); return }
+    modelNav.current?.close()
+    const handle = window.mobius.nav.open('or-model', {
+      onBack: () => { modelNav.current = null; setModelId(null) },
+      onForward: () => { modelNav.current = handle; show() },
+    })
+    modelNav.current = handle
+    const { status } = await handle.outcome
+    if (modelNav.current !== handle) handle.close()
+    else if (status === 'owned') show()
+    else modelNav.current = null
+  }
+  useLayoutEffect(() => {
+    const main = mainRef.current, { top, id } = listPlace.current
+    if (!main || !id) return
+    main.scrollTop = modelId ? 0 : top
+    const target = modelId ? main.querySelector('#or-detail-h') : [...main.querySelectorAll('[data-model]')].find((el) => el.dataset.model === id)
+    target?.focus({ preventScroll: true })
+  }, [modelId])
+  const go = useCallback((id) => { listPlace.current = { top: 0, id: null }; closeModel(); setPage(id); mainRef.current?.scrollTo?.(0, 0) }, [closeModel])
   const [models, setModels] = useState(null)      // this provider's rows from Möbius's model list
   const [defaultModel, setDefaultModel] = useState(null)
   const [modelsError, setModelsError] = useState('')
@@ -244,7 +305,10 @@ export default function App({ appId, token }) {
   const [request, setRequest] = useState(null)     // last vault answer: granted | pending | denied | paused
   const [busy, setBusy] = useState(false)
   const [account, setAccount] = useState(null)
+  const [checkedAt, setCheckedAt] = useState(0)
   const [error, setError] = useState('')
+  // The failed edit that found the saved pick unusable: its message, while shown, offers to start over.
+  const [unusable, setUnusable] = useState(null)   // { error, pick }
   const pollRef = useRef(null)
   const [catalog, setCatalog] = useState([])        // OpenRouter's live catalogue
   // refused: the vault won't let this app read the catalogue (a missing
@@ -257,6 +321,9 @@ export default function App({ appId, token }) {
 
   const providerId = `app-${appId}`
   const connected = keyState === 'ok'
+  const checking = keyState === 'checking' && !error
+  const retention = useRetention(token, page === 'models')
+  const [stats, askStats] = useStats(token, page === 'models')
 
   // Möbius's model list says which models this app adds (its `available`
   // flag tracks the engine, not the key), so the UI never copies the list.
@@ -273,27 +340,16 @@ export default function App({ appId, token }) {
     } catch (e) { setModelsError(e.message) }
   }, [providerId, token])
 
-  // Asks OpenRouter through the vault, which adds the key. Null when the vault says
-  // this app may not. It marks its other failures the same way (OpenRouter can't
-  // be reached, a locked key): those throw its reason, like any failed request.
-  const askOpenRouter = async (path, options) => {
-    const res = await fetch(`/api/keys/use/${KEY}/${HOST}${path}`, { headers: auth, ...options })
-    if (!res.headers.get('X-Vault-Denied')) return res
-    if (res.status === 403 || res.status === 404) return null
-    const { reason } = await res.json().catch(() => ({}))
-    throw new Error(reason?.replace(/\.$/, '') || `Möbius answered ${res.status}`)
-  }
-
   // Borrowing the key for OpenRouter's own key details is the connection
   // check: the vault refuses until the owner allows the key, and OpenRouter
   // answers 401 for a key it does not accept.
   const checkKey = useCallback(async () => {
     try {
-      const res = await askOpenRouter('/api/v1/key')
+      const res = await borrow(KEY, '/api/v1/key', token)
       if (!res) { setKeyState('none'); setAccount(null); return false }
       if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
       if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
-      setAccount((await res.json()).data || null)
+      setAccount((await res.json()).data || null); setCheckedAt(Date.now())
       setKeyState('ok'); setKeyError('')
       return true
     } catch (e) {
@@ -304,7 +360,7 @@ export default function App({ appId, token }) {
 
   // OpenRouter's catalogue, or null when the vault refuses the read.
   const readCatalog = async (signal) => {
-    const res = await askOpenRouter('/api/v1/models', { signal })
+    const res = await borrow(KEY, '/api/v1/models', token, { signal })
     if (!res) return null
     if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
     return (await res.json()).data || []
@@ -350,11 +406,20 @@ export default function App({ appId, token }) {
       setError((shown) => auto && !shown.startsWith(failed) ? shown : '')
       try {
         await settle()   // an earlier save whose undo failed: never build on it
-        unsettled.current = await updatePick(appId, auth, change)
+        const save = unsettled.current = await updatePick(appId, auth, change)
         const problem = await settle()
-        if (problem) throw new Error(`${problem}, so the change was undone`)
+        if (problem) {
+          // Was it only this change, or is the list it came from refused too?
+          const saved = problem === REFUSED && parsePick(await new Response(save.before).text())
+          if (saved && await showPick(saved) === REFUSED) {
+            throw new UnusablePick('Möbius can\'t use your saved list, most likely because another provider offers one of its models', saved)
+          }
+          throw new Error(`${problem}, so the change was undone`)
+        }
       } catch (e) {
-        setError(`${failed}: ${e.message}.`)
+        const message = `${failed}: ${e.message}.`
+        setError(message)
+        setUnusable(e instanceof UnusablePick ? { error: message, pick: e.pick } : null)
         await loadModels()
         setSaving(false)
         return false
@@ -383,7 +448,7 @@ export default function App({ appId, token }) {
           setModels(rows); setDefaultModel(offered)
           return ''
         }
-        problem = 'Möbius didn\'t accept the new list, most likely because another provider already offers one of its models'
+        problem = REFUSED
       } catch { /* not confirmed */ }
     }
     return problem
@@ -415,57 +480,53 @@ export default function App({ appId, token }) {
 
   // Every edit starts from the saved pick (the manifest's list only when there
   // is none), never from the list on screen, which can lag behind it, and leaves
-  // the saved rows as they are: this window's catalogue may be old. `models`
-  // gives the new rows and `preferred` the default, if it is among them. An
-  // edit runs again on a newer pick, so it throws when that pick no longer
-  // allows what the owner asked for.
+  // the saved rows as they are: this window's catalogue may be old. `edit`
+  // returns the new rows, and runs again on a newer pick. Möbius needs one fallback
+  // model (`default_model`): it stays the same until removed, then the first
+  // model takes over. The app has no control for it.
   const editPick = (edit) => changePick((pick) => {
-    if (pick && !pick.models?.length) throw new Error(`your saved list is damaged, so nothing was changed. Start over with “Use the newest ${STARTER_COUNT}”`)
+    if (pick && !pick.models?.length) throw new UnusablePick('your saved list is damaged', pick)
     const base = pick || manifest.model_provider
-    const { models: rows, preferred = base.default_model } = edit(base)
+    const rows = edit(base), kept = base.default_model
     if (rows.length > MAX_MODELS) throw new Error(`your picker is full (${MAX_MODELS} models)`)
     if (!rows.length) throw new Error('Möbius needs at least one')
     return {
       models: rows,
-      default_model: rows.some((row) => row.id === preferred) ? preferred : rows[0].id,
+      default_model: rows.some((row) => row.id === kept) ? kept : rows[0].id,
     }
   })
-  const addModel = (m) => m && editPick((base) => ({ models: base.models.some((row) => row.id === m.id) ? base.models : [...base.models, entryFromCatalog(m)] }))
-  const removeModel = (id) => editPick((base) => ({ models: base.models.filter((row) => row.id !== id) }))
-  const makeDefault = (id) => editPick((base) => {
-    if (!base.models.some((row) => row.id === id)) throw new Error('that model is no longer in your picker, so your default stays as it was')
-    return { models: base.models, preferred: id }
+  const addModel = (m) => m && editPick((base) => base.models.some((row) => row.id === m.id) ? base.models : [...base.models, entryFromCatalog(m)])
+  const removeModel = (id) => editPick((base) => base.models.filter((row) => row.id !== id))
+  // Replaces an unusable pick with the manifest's own list, which Möbius is
+  // offering meanwhile and never refuses for a clash. Only that pick: one saved
+  // since by another window may be fine.
+  const startOver = () => changePick((pick) => {
+    if (JSON.stringify(pick) !== JSON.stringify(unusable.pick)) throw new Error('your saved list has changed since, so it was kept')
+    const { models, default_model } = manifest.model_provider
+    return { models, default_model }
   })
-  // Removes the models the owner confirmed and keeps the one the question
-  // named (Möbius needs at least one), or nothing if the pick has changed.
-  const removeAll = ({ ids, keep }) => editPick((base) => {
-    const same = base.default_model === keep && base.models.length === ids.length && base.models.every((row) => ids.includes(row.id))
-    if (!same) throw new Error('they changed after you were asked, so nothing was removed. Check the list and press Remove all again')
-    return { models: base.models.filter((row) => row.id === keep) }
-  })
-  // The newest models to start from, or null until a catalogue read has given
-  // enough of them: a failed or partial read must never replace a pick.
-  const starterFrom = (rows) => {
-    const newest = newestModels(rows)
-    return newest.length === STARTER_COUNT ? { models: newest.map(entryFromCatalog), default_model: newest[0].id } : null
-  }
-  const starter = catalogState === 'ok' ? starterFrom(catalog) : null
-  const resetPick = () => starter && changePick(async () => {
-    const fresh = starterFrom(await freshCatalog())
-    if (!fresh) throw new Error(`OpenRouter's list has fewer than ${STARTER_COUNT} models to start with right now`)
-    return fresh
-  })
+  // A fresh install's first pick, or null until a catalogue read has given
+  // enough models for it.
+  const newest = catalogState === 'ok' ? newestModels(catalog) : null
+  const starter = newest && { models: newest.map(entryFromCatalog), default_model: newest[0].id }
 
-  // Ask the vault; asking again is also how the app checks the answer.
-  const ask = useCallback(async (keyRequest = KEY_REQUEST) => {
+  // Ask the vault; asking again is also how the app checks the answer. `ask` is
+  // for the key that runs models, whose answer Home's connection follows.
+  const askVault = useCallback(async (keyRequest) => {
     const res = await fetch('/api/keys/requests', {
       method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(keyRequest),
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(body.detail || `Key request answered ${res.status}`)
-    setRequest(body.status)
     return body
   }, [token])
+  const ask = useCallback(async (keyRequest = KEY_REQUEST) => {
+    const body = await askVault(keyRequest)
+    setRequest(body.status)
+    return body
+  }, [askVault])
+  const askActivity = useCallback(() => askVault(ACTIVITY_REQUEST), [askVault])
+  const [activityVersion, setActivityVersion] = useState(0)   // a new one reads it afresh
 
   const refresh = useCallback(async () => {
     setError('')
@@ -477,6 +538,12 @@ export default function App({ appId, token }) {
 
   const checkAgain = async () => {
     setBusy(true); setKeyState('checking')
+    await refresh()
+    setBusy(false)
+  }
+
+  const refreshHome = async () => {
+    setBusy(true); setActivityVersion((n) => n + 1)
     await refresh()
     setBusy(false)
   }
@@ -565,13 +632,13 @@ export default function App({ appId, token }) {
   }
 
   let dot = '', title, sub
-  if (keyState === 'checking' && !error) { title = 'Checking your connection…'; sub = '' }
+  if (checking) dot = ''   // the card is a placeholder until the answer is in
   else if (keyState === 'failed') { dot = 'is-bad'; title = 'Couldn\'t check your connection'; sub = `${keyError}. Your key may be fine: check again in a moment.` }
   else if (connected) { dot = 'is-on'; title = 'Connected'; sub = `Pick an OpenRouter model from the model picker in any chat, or for ${hasControls ? 'background work in Model settings' : 'helpers and background work in Settings'}.` }
   else if (request === 'pending') { dot = 'is-wait'; title = 'Waiting for your key'; sub = 'Paste your OpenRouter key in the Möbius card and allow it. This screen updates by itself.' }
   else if (keyState === 'rejected') { dot = 'is-bad'; title = 'OpenRouter rejected the key'; sub = 'The key may be deleted or disabled. Make a new one and replace it in Settings › Keys › openrouter.' }
   else if (request === 'granted') { dot = 'is-wait'; title = 'Key allowed — checking it'; sub = 'If this stays, press Check again.' }
-  else if (request === 'denied') { dot = 'is-bad'; title = 'Not connected'; sub = 'The key request was declined. You can ask again whenever you like.' }
+  else if (request === 'denied') { dot = 'is-bad'; title = 'Not connected'; sub = 'The key request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Connect OpenRouter” here.' }
   else if (request === 'paused') { dot = 'is-bad'; title = 'Paused'; sub = 'This app is switched off on the key\'s page in Settings › Keys. Switch it back on there.' }
   else { title = 'Not connected'; sub = 'Connect an OpenRouter key to use these models in Möbius.' }
 
@@ -579,10 +646,13 @@ export default function App({ appId, token }) {
   // failed change is shown over them, wherever the button was.
   const toast = page === 'home' ? '' : error || notice
   const counts = { models: models?.length ? models.length : null }
+  const startOverButton = error && error === unusable?.error && (
+    <button type="button" className="or-btn" onClick={startOver} disabled={saving}>Start over</button>
+  )
 
   return (
     <div className="or-root">
-      <style>{CSS + MODELS_CSS + RANKINGS_CSS}</style>
+      <style>{CSS + MODELS_CSS + RANKINGS_CSS + DASHBOARD_CSS}</style>
       <header className="or-header">
         <div className="or-brand">
           <Logo />
@@ -590,7 +660,7 @@ export default function App({ appId, token }) {
         </div>
         <span className="or-conn" role="status">
           <span className={`or-dot ${dot}`} aria-hidden="true" />
-          <span className="or-conn-word">{keyState === 'checking' && !error ? 'Checking…' : connected ? 'Connected' : keyState === 'failed' ? 'Not checked' : 'Not connected'}</span>
+          <span className="or-conn-word">{checking ? 'Checking…' : connected ? 'Connected' : keyState === 'failed' ? 'Not checked' : 'Not connected'}</span>
         </span>
       </header>
       <div className="or-layout">
@@ -598,24 +668,19 @@ export default function App({ appId, token }) {
           <nav className="or-rail-views" aria-label="OpenRouter">
             {PAGES.map(({ id, label, Icon }) => (
               <button key={id} type="button" className="or-rail-item" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
-                <Icon width={18} height={18} aria-hidden="true" />
+                <Icon width={16} height={16} aria-hidden="true" />
                 <span className="or-rail-label">{label}</span>
                 {counts[id] ? <span className="or-rail-total">{counts[id]}</span> : null}
               </button>
             ))}
           </nav>
-          <div className="or-rail-foot">
-            <a className="or-rail-item" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">
-              <ArrowUpRight width={18} height={18} aria-hidden="true" /><span className="or-rail-label">Credits on OpenRouter</span>
-            </a>
-          </div>
         </aside>
         <main className="or-main" ref={mainRef}>
           <div className="or-seg-bar">
             <div className="or-seg" role="group" aria-label="OpenRouter views">
               {PAGES.map(({ id, label, Icon }) => (
                 <button key={id} type="button" aria-pressed={page === id} onClick={() => go(id)}>
-                  <Icon width={20} height={20} aria-hidden="true" /> {label}
+                  <Icon width={16} height={16} aria-hidden="true" /> {label}
                 </button>
               ))}
             </div>
@@ -625,18 +690,29 @@ export default function App({ appId, token }) {
             <RankingsPage token={token} catalog={catalog} pickedIds={new Set((models || []).map((m) => m.id))} connected={connected}
               canPick={CAN_PICK} full={(models?.length || 0) >= MAX_MODELS} saving={saving} onAdd={addModel} askKey={askRankings} onConnect={() => go('home')} />
           ) : page === 'models' ? (
-            <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving} canReset={Boolean(starter)}
+            <ModelsPage catalog={catalog} models={models} defaultModel={defaultModel} connected={connected} canPick={CAN_PICK} saving={saving}
               modelsError={modelsError} onRetryModels={loadModels} catalogState={catalogState} catalogError={catalogError} onRetryCatalog={loadCatalog}
               catalogAsk={catalogAsk} onAllowCatalog={allowCatalog}
-              onAdd={addModel} onRemove={removeModel} onDefault={makeDefault} onReset={resetPick} onRemoveAll={removeAll} onConnect={() => go('home')} />
+              onAdd={addModel} onRemove={removeModel} onConnect={() => go('home')}
+              openId={modelId} onOpen={openModel} onBack={closeModel} retention={retention} stats={stats} askStats={askStats} />
           ) : (
-            <div className="or-wrap">
+            <div className="or-wrap is-wide">
               <header className="or-page-head">
                 <h1>Home</h1>
                 <p>One key, models from every major lab — right in your Möbius model picker.</p>
               </header>
 
-              <section className="or-card or-status" aria-live="polite">
+              {(connected || checking) && (
+                <div className="or-home-head">
+                  <h2 id="or-usage-h">Usage</h2>
+                  <div className="or-checked">
+                    <span>{checking ? 'Checking…' : checkedLabel(checkedAt)}</span>
+                    <button type="button" className="or-btn is-ghost" onClick={refreshHome} disabled={busy || checking}>{busy ? 'Refreshing…' : 'Refresh'}</button>
+                  </div>
+                </div>
+              )}
+              {checking && <div className="or-wait is-usage" role="status" aria-label="Loading your usage" />}
+              {!checking && <section className="or-card or-status" aria-live="polite" aria-labelledby={connected ? 'or-usage-h' : undefined}>
                 <div className="or-status-top">
                   <span className={`or-dot ${dot}`} aria-hidden="true" />
                   <div>
@@ -662,27 +738,26 @@ export default function App({ appId, token }) {
                 )}
 
                 <div className="or-actions">
+                  {startOverButton}
                   {keyState === 'failed' && (
-                    <button className="or-btn is-strong" onClick={checkAgain} disabled={busy}><ArrowRotateCw width={18} height={18} /> Check again</button>
+                    <button className="or-btn is-strong" onClick={checkAgain} disabled={busy}><ArrowRotateCw width={16} height={16} /> Check again</button>
                   )}
                   {!connected && keyState !== 'failed' && (
                     <button className="or-btn is-strong" onClick={connect} disabled={busy || keyState === 'checking' || request === 'pending'}>
-                      {request === 'pending' ? <Clock width={18} height={18} /> : <Key width={18} height={18} />}
+                      {request === 'pending' ? <Clock width={16} height={16} /> : <Key width={16} height={16} />}
                       {request === 'pending' ? 'Waiting for the key…' : request === 'granted' ? 'Check again' : 'Connect OpenRouter'}
                     </button>
                   )}
                   {showControls && (
-                    <button className="or-btn" onClick={openControls} aria-haspopup="dialog"><Brain width={18} height={18} /> Model settings</button>
-                  )}
-                  {connected && (
-                    <button className="or-btn" onClick={refresh}><ArrowRotateCw width={18} height={18} /> Refresh</button>
+                    <button className="or-btn" onClick={openControls} aria-haspopup="dialog"><Brain width={16} height={16} /> Model settings</button>
                   )}
                   <a className="or-btn is-ghost" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">
-                    Credits on OpenRouter <ArrowUpRight width={16} height={16} />
+                    Add credits on OpenRouter <ArrowUpRight width={14} height={14} aria-hidden="true" /><span className="or-sr">(opens in a new tab)</span>
                   </a>
                 </div>
-              </section>
+              </section>}
 
+              {(connected || checking) && <Dashboard ready={connected} token={token} catalog={catalog} version={activityVersion} askKey={askActivity} />}
 
               <p className="or-foot">
                 You pay OpenRouter directly; Möbius doesn't record costs for these models. Each chat you run on them is sent to
@@ -693,6 +768,7 @@ export default function App({ appId, token }) {
           {toast && (
             <div className="or-toast" role={error ? 'alert' : 'status'}>
               <div className={`or-note${error ? ' is-bad' : ''}`}><Warning width={16} height={16} aria-hidden="true" /> <span>{toast}</span></div>
+              {startOverButton}
               <button type="button" className="or-search-clear" onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X width={16} height={16} /></button>
             </div>
           )}
