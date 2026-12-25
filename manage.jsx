@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { AskLine, KeySetup, useVaultRead } from './KeySetup.jsx'
-import { ApiError, callApi, HOST } from './vault.js'
+import { ApiError, callApi, HOST, Refused } from './vault.js'
 
 // Everything that changes the OpenRouter account, for the Rules page. It uses its
 // own vault key, a management key that can write, so the read-only one behind
@@ -29,11 +29,12 @@ const SCOPE_REQUEST = { key: KEY, reason: 'Checks whether your management key co
 const call = (token, path, options) => callApi(KEY, `/api/v1${path}`, token, options)
 
 // A change, with OpenRouter's refusal explained. `unsure` marks one that may have
-// gone through all the same: no answer came back.
+// gone through all the same: no answer came back. A `Refused` key or a status below
+// 500, OpenRouter's or the vault's, means it did not.
 async function change(token, path, options) {
   try { return await call(token, path, options) } catch (e) {
     if (e instanceof ApiError && e.status === 403) e.message += '. This management key may be read-only or limited to one workspace; OpenRouter fixes that when a key is made, so you\'d need a new one'
-    else if (!(e instanceof ApiError) || e.status >= 500) e.unsure = true
+    else if (!(e instanceof Refused || e.status < 500)) e.unsure = true
     throw e
   }
 }

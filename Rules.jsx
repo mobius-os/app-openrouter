@@ -5,6 +5,7 @@ import { NEEDS_KEY, useVaultRead } from './KeySetup.jsx'
 import { AMOUNT_HELP, INTERVALS, ManageSetup, parseAmount, readGuardrail, readRules, ScopeLine, setBudget, updateGuardrail, updateKey, useScope } from './manage.jsx'
 import { Check3, Failed, readPublic, Sheet } from './Models.jsx'
 import { signal, useErrorSignal } from './signal.js'
+import { Refused } from './vault.js'
 
 const LIMITS = {
   daily: ['Each day', 'starts over at midnight UTC'], weekly: ['Each week', 'starts over on Monday'],
@@ -218,6 +219,12 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
   const run = async (of, work) => {
     setBusy(of); setFailure(null)
     try { await work(); signal('rule_changed', { rule: of }); setOpen((now) => now === of ? '' : now); onChanged() } catch (e) {
+      // The key can't be used at all: reading again brings up the card that says what to do.
+      if (e instanceof Refused) {
+        setFailure({ of, message: `This wasn't saved: ${e.state === 'rejected' ? 'OpenRouter refused the key' : 'the app may not use the key for it'}` })
+        setOpen(''); setBusy(''); retry()
+        return
+      }
       setFailure({ of, message: e.unsure ? `${e.message}. The change may have gone through` : e.message })
       if (e.unsure) readNow().then((next) => setData((last) => lastGood(last, next)), () => {})
     }

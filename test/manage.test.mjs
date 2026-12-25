@@ -159,6 +159,42 @@ test('a read-only key is told apart from a change that may have gone through', a
   assert.match(alert(a), /may have gone through/)
 })
 
+test('a key that stopped working brings up what to do, and never says the change may have gone through', async (t) => {
+  for (const [answer, card] of [[() => says('No auth credentials found', 401), /OpenRouter refused the key.*Replace the old key/], [() => json({}, 403, { 'X-Vault-Denied': '1' }), /Connect your management key/]]) {
+    for (const change of [
+      async (a) => { await a.press('Key limit'); await type(a, 'Spending limit', '30'); await a.press('Save') },
+      (a) => toggle(a, 'Block training on paid models'),
+    ]) {
+      const { a, or } = await start(t, 'Rules')
+      or.refuse = or.down = answer
+      await change(a)
+      assert.equal(a.box.querySelector('dialog'), null)
+      assert.match(a.text(), card)
+      assert.doesNotMatch(a.text(), /may have gone through|rejected|needed\./)
+    }
+  }
+})
+
+test('a change the key may not make, on a key that still works, is said beside it', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  or.refuse = () => json({}, 403, { 'X-Vault-Denied': '1' })
+  await toggle(a, 'Block training on paid models')
+  assert.match(alert(a), /This wasn't saved: the app may not use the key for it\./)
+})
+
+test('a locked key is told apart from a change that may have gone through', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  or.refuse = () => json({}, 423, { 'X-Vault-Denied': '1' })
+  await a.press('Key limit')
+  await type(a, 'Spending limit', '30')
+  await a.press('Save')
+  assert.equal(alert(a), 'Your key is locked. Unlock it in Settings › Keys.')
+  // The vault answers 502 both before and after it sent the request, so that one stays open.
+  or.refuse = () => json({ reason: 'openrouter.ai could not be reached' }, 502, { 'X-Vault-Denied': '1' })
+  await a.press('Save')
+  assert.match(alert(a), /could not be reached\. The change may have gone through/)
+})
+
 test('a workspace limit follows OpenRouter\'s order of periods', async (t) => {
   const { a, or } = await start(t, 'Rules', { budgets: [{ reset_interval: 'monthly', limit_usd: 50 }] })
   assert.match(a.text(), /Each month.*\$50\.00.*\$12\.00 spent/)
