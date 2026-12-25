@@ -1,7 +1,7 @@
 {
   "id": "openrouter",
   "name": "OpenRouter",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
   "author": "mobius-os",
   "license": "MIT",
