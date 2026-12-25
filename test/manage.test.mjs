@@ -97,6 +97,32 @@ test('the app works with one key: there is no way to make, see or delete others'
   assert.deepEqual(or.sent, [])
 })
 
+test('Rules shows nothing to change until it knows the workspace of the key Möbius uses', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC)), or = account(openrouter), asked = [], manage = openrouter.manage
+  openrouter.manage = (...request) => { asked.push(request[1]); return manage(...request) }
+  const known = openrouter.key
+  for (const [answer, says, button] of [
+    [() => json({}, 502), /Couldn't check the key Möbius uses/, 'Try again'],
+    [() => json({ data: { ...known, workspace_id: null } }), /doesn't say which workspace/, 'Try again'],
+    [() => json({}, 401), /Connect it on Home first/, 'Go to connection'],
+    [() => json({}, 403, { 'X-Vault-Denied': '1' }), /Connect it on Home first/, 'Go to connection'],
+  ]) {
+    openrouter.keyAnswer = answer
+    const a = await open(String(says))
+    await a.press('Rules')
+    assert.match(a.text(), says)
+    assert.equal(a.box.querySelector('[role="switch"]'), null)
+    assert.deepEqual(asked, [])
+    openrouter.keyAnswer = null
+    await a.press(button)
+    if (button === 'Try again') assert.match(a.text(), /Your Möbius key.*Workspace limits.*Privacy/)
+    else assert.match(a.text(), /Connect OpenRouter/)
+    assert.ok(asked.every((path) => !path.includes('default')))
+    asked.length = 0
+  }
+  assert.deepEqual(or.sent, [])
+})
+
 test('a workspace is named once, whatever it is called', async (t) => {
   const { openrouter, open } = startMobius(t, pickOf(BASIC)), or = account(openrouter)
   for (const [name, shown] of [['Default Workspace', 'your Default Workspace.'], ['Team', 'your Team workspace.']]) {

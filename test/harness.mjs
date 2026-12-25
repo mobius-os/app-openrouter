@@ -59,7 +59,7 @@ export function startMobius(t, saved) {
   let file = saved, version = 1, asks = 0
   const mobius = { taken: [], keyAsk: 'granted', sitesAsk: 'granted' }
   const offered = () => file?.models?.length && !file.models.some((row) => mobius.taken.includes(row.id) && !DECLARED.models.some((own) => own.id === row.id)) ? file : DECLARED
-  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null }, keyAnswer: null, activity: null, activityAsk: 'pending', credits: null, manage: null, manageAsk: 'pending', zdr: null, providers: {}, policies: {}, prices: {}, endpoints: {}, created: {}, policyReads: [] }, writes = []
+  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null, workspace_id: 'ws-1' }, keyAnswer: null, activity: null, activityAsk: 'pending', credits: null, manage: null, manageAsk: 'pending', zdr: null, providers: {}, policies: {}, prices: {}, endpoints: {}, created: {}, policyReads: [] }, writes = []
   const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, canonical_slug: id, name: NAMES[id], created: openrouter.created[id] ?? 9 - i, pricing: openrouter.prices[id], endpoints: openrouter.endpoints[id], context_length: 1_000_000,
     supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: openrouter.levels }, architecture: { output_modalities: ['text'] } })) })
   const store = async (init) => {

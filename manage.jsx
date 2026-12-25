@@ -49,7 +49,7 @@ const PAGE = 100
 async function findKey(token, { label, workspace_id: workspace }) {
   const rows = new Map()
   for (let offset = 0; ; offset += PAGE) {
-    const query = new URLSearchParams({ include_disabled: true, offset, ...(workspace && { workspace_id: workspace }) })
+    const query = new URLSearchParams({ include_disabled: true, offset, workspace_id: workspace })
     const { data } = await call(token, `/keys?${query}`)
     for (const row of data) if (row.label === label) rows.set(row.hash, row)
     if (data.length < PAGE) return rows.size === 1 ? [...rows.values()][0] : null
@@ -64,9 +64,10 @@ export const INTERVALS = ['daily', 'weekly', 'monthly', 'lifetime']
 
 // The limit of the key Möbius uses, the workspace's own rules (its default guardrail,
 // which applies to every key in it) and its budgets. Each can fail alone, for a
-// management key allowed only some of them.
+// management key allowed only some of them. `account` has to name the workspace: in a
+// guessed one, a change would cover other keys and not the one Möbius uses.
 export async function readRules(token, account) {
-  const ref = account?.workspace_id || 'default'
+  const ref = account.workspace_id
   const part = (read) => read.catch((e) => { if (e instanceof ApiError) return { error: e.message }; throw e })
   const guardrail = async () => {
     const { data: { name, default_guardrail_id: id } } = await call(token, `/workspaces/${ref}`)
@@ -75,7 +76,7 @@ export async function readRules(token, account) {
     return { name, id, values }
   }
   const [key, rules, budgets] = await Promise.all([
-    part(account ? findKey(token, account) : Promise.resolve(null)),
+    part(findKey(token, account)),
     part(guardrail()),
     part(call(token, `/workspaces/${ref}/budgets`).then(({ data }) => ({
       limits: Object.fromEntries(data.map((row) => [row.reset_interval || 'lifetime', row.limit_usd])),
@@ -86,7 +87,7 @@ export async function readRules(token, account) {
 
 export const readGuardrail = async (token, id) => (await call(token, `/guardrails/${id}`)).data
 export const updateGuardrail = async (token, id, fields) => (await change(token, `/guardrails/${id}`, { method: 'PATCH', body: fields })).data
-export const setBudget = (token, workspace, interval, limit_usd) => change(token, `/workspaces/${workspace || 'default'}/budgets/${interval}`,
+export const setBudget = (token, workspace, interval, limit_usd) => change(token, `/workspaces/${workspace}/budgets/${interval}`,
   limit_usd == null ? { method: 'DELETE' } : { method: 'PUT', body: { limit_usd } })
 
 // ---- What the key can reach ----

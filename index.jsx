@@ -747,8 +747,8 @@ export default function App({ appId, token }) {
           ) : page === 'activity' ? (
             <ActivityPage token={token} catalog={catalog} version={activityVersion} onRefresh={refreshActivity} askKey={askActivity} />
           ) : page === 'rules' ? (
-            <RulesPage token={token} ready={keyState !== 'checking'} account={lastAccount.current} models={models || []} retention={retention} askKey={askManage} askVault={askVault}
-              onChanged={() => { checkKey(); if (connected) loadCatalog() }} />
+            <RulesPage token={token} keyState={keyState} account={lastAccount.current} models={models || []} retention={retention} askKey={askManage} askVault={askVault}
+              onChanged={() => { checkKey(); if (connected) loadCatalog() }} onCheck={checkAgain} onConnect={() => go('home')} />
           ) : (
             <div className="or-wrap is-wide">
               <header className="or-page-head">

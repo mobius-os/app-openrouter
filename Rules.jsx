@@ -192,11 +192,12 @@ function Bar({ spent, limit }) {
 
 // `account` is the key Möbius runs models with, as OpenRouter describes it: this page
 // has its own limit and the rules of its workspace. `models` are the owner's picks, and `retention` says
-// which of them have a provider that keeps nothing.
-export function RulesPage({ token, ready, account, models, retention, askKey, askVault, onChanged }) {
+// which of them have a provider that keeps nothing. Without an account that names its
+// workspace there is nothing to show: `onCheck` checks the key again.
+export function RulesPage({ token, keyState, account, models, retention, askKey, askVault, onChanged, onCheck, onConnect }) {
   const workspace = account?.workspace_id, label = account?.label
   const readNow = () => readRules(token, account)
-  const read = useMemo(() => ready ? readNow : null, [ready, token, workspace, label])
+  const read = useMemo(() => workspace ? readNow : null, [token, workspace, label])
   const { state, data, setData, message, ask, retry, answered } = useVaultRead(read, askKey)
   const scope = useScope(token, Boolean(data), askVault)
   // OpenRouter lets only a key for the whole account change a workspace's limits.
@@ -274,7 +275,14 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
         <h1>Rules</h1>
         <p>What the key Möbius uses may spend, and which models and providers it may use.</p>
       </header>
-      {NEEDS_KEY.has(state) ? <ManageSetup state={state} onAsk={ask} onRetry={retry} onAnswered={answered} />
+      {!workspace && (keyState === 'none' || keyState === 'rejected') ? (
+        <div className="or-empty">
+          <div>Rules belong to the key Möbius uses. Connect it on Home first.</div>
+          <button type="button" className="or-btn is-strong" onClick={onConnect}>Go to connection</button>
+        </div>
+      ) : !workspace && keyState !== 'checking' ? <Failed onRetry={onCheck}
+        message={account ? 'OpenRouter doesn\'t say which workspace the key Möbius uses is in, so its rules can\'t be shown.' : 'Couldn\'t check the key Möbius uses, so its rules can\'t be shown.'} />
+        : NEEDS_KEY.has(state) ? <ManageSetup state={state} onAsk={ask} onRetry={retry} onAnswered={answered} />
         : state === 'error' ? <Failed message={`Couldn't load your rules. ${message}.`} onRetry={retry} />
         : !data ? <div className="or-wait" role="status" aria-label="Loading your rules" />
         : (
@@ -283,7 +291,7 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
             <section className="or-group" aria-labelledby="or-key-h">
               <h2 id="or-key-h">Your Möbius key</h2>
               {key?.error ? unavailable(key, 'its spending limit')
-                : !key ? <p>{account ? 'OpenRouter didn\'t list the key Möbius uses, so its own limit can\'t be changed here.' : 'Connect OpenRouter on Home to set its spending limit.'}</p> : (
+                : !key ? <p>OpenRouter didn't list the key Möbius uses, so its own limit can't be changed here.</p> : (
                   <ul className="or-list">
                     <li className="or-line or-row">
                       <div className="or-line-main">
