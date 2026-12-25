@@ -17,11 +17,13 @@ const MINE = keyRow('mobius', { limit: 20, limit_remaining: 5, limit_reset: 'wee
 function account(openrouter, { keys = [MINE, keyRow('laptop')], rules = {}, budgets = [] } = {}) {
   const lasting = (id) => { const m = openrouter.publicModels?.find((x) => x.id === id); return m ? m.canonical_slug + (id.match(/:.*/)?.[0] || '') : id }
   const stored = (body) => Object.fromEntries(Object.entries(body).map(([field, value]) => [field, /_models$/.test(field) && value ? value.map(lasting) : value]))
-  const or = { keys, rules, budgets, sent: [], refuse: null, scope: null }
+  const or = { keys: keys.map((row) => ({ ...row })), rules, budgets, sent: [], refuse: null, scope: null, down: null }
   openrouter.key = { label: MINE.label, workspace_id: 'ws-1', usage: 60, limit: 20, limit_remaining: 5, limit_reset: 'weekly',
     budgets: [{ scope: 'workspace', reset_interval: 'monthly', limit_usd: 50, spend_usd: 12, remaining_usd: 38 }] }
   openrouter.manage = (method, path, body, headers) => {
     if (method !== 'GET') { or.sent.push({ method, path, body, headers }); if (or.refuse) return or.refuse() }
+    const down = or.down?.(path)
+    if (down) return down
     const [, kind, id, , interval] = path.split('?')[0].split('/')
     if (kind === 'keys') {
       if (method === 'GET') { const from = Number(new URLSearchParams(path.split('?')[1]).get('offset')); return json({ data: or.keys.slice(from, from + 100) }) }
@@ -170,6 +172,35 @@ test('a workspace limit follows OpenRouter\'s order of periods', async (t) => {
   await a.press('Each month')
   await a.press('Remove limit')
   assert.deepEqual([or.sent[1].method, or.sent[1].path], ['DELETE', '/workspaces/ws-1/budgets/monthly'])
+})
+
+test('a limit that can\'t be saved while OpenRouter is down says so, and the page keeps what it had', async (t) => {
+  const { a, or } = await start(t, 'Rules', { budgets: [{ reset_interval: 'monthly', limit_usd: 50 }] })
+  await a.press('Each month')
+  await type(a, 'Spending limit', '60')
+  or.refuse = or.down = () => json({}, 502)
+  await a.press('Save')
+  assert.match(alert(a), /OpenRouter answered 502\. The change may have gone through/)
+  await a.press('Close limit: each month')
+  assert.match(a.text(), /Key limitmobius\$20\.00.*Each month.*\$50\.00.*Blocked models/)
+  or.refuse = or.down = null
+  await a.press('Each month')
+  await type(a, 'Spending limit', '60')
+  await a.press('Save')
+  assert.match(a.text(), /Each month.*\$60\.00/)
+})
+
+test('trying again with a pop-up open survives losing what the pop-up shows', async (t) => {
+  const { a, or } = await start(t)
+  or.down = (path) => path.startsWith('/guardrails') && json({}, 502)
+  await a.press('Rules')
+  let answer
+  const later = new Promise((done) => { answer = done })
+  or.down = () => later.then(() => json({}, 502))
+  await a.press('Try again')
+  await a.press('Each month')
+  await settled(answer)
+  assert.match(a.text(), /Couldn't load your spending limits/)
 })
 
 test('a privacy rule is on only once OpenRouter says it is', async (t) => {

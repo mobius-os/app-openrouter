@@ -84,6 +84,9 @@ const leftOut = (rules, models, choices) => models.filter((m) => {
     || (rules.allowed_models?.length && !rules.allowed_models.some((entry) => matches(entry, choice)))
 }).map((m) => m.label)
 
+// A new read of the rules, where a part that couldn't be read stays as it was: an open pop-up works with it.
+const lastGood = (last, next) => Object.fromEntries(Object.entries(next).map(([part, value]) => [part, !value || value.error ? last[part] : value]))
+
 const SHOWN = 60
 
 function ListSheet({ list, rules, choices, models, busy, error, onSave, onClose }) {
@@ -216,7 +219,7 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
     setBusy(of); setFailure(null)
     try { await work(); signal('rule_changed', { rule: of }); setOpen((now) => now === of ? '' : now); onChanged() } catch (e) {
       setFailure({ of, message: e.unsure ? `${e.message}. The change may have gone through` : e.message })
-      if (e.unsure) readNow().then(setData, () => {})
+      if (e.unsure) readNow().then((next) => setData((last) => lastGood(last, next)), () => {})
     }
     setBusy('')
   }
@@ -363,9 +366,9 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
           </>
         )}
       {list && <ListSheet key={open} list={list} rules={values} choices={choicesOf(list)} models={models} busy={busy === open} error={failed(open)} onSave={saveList} onClose={() => setOpen('')} />}
-      {open === 'key' && <LimitSheet title="Key limit" limit={key.limit} reset={key.limit_reset || ''} busy={busy === open} error={failed(open)} onSave={saveKeyLimit} onClose={() => setOpen('')}
+      {open === 'key' && key?.hash && <LimitSheet title="Key limit" limit={key.limit} reset={key.limit_reset || ''} busy={busy === open} error={failed(open)} onSave={saveKeyLimit} onClose={() => setOpen('')}
         hint="For the key Möbius uses. When it's reached, your OpenRouter chats stop until it starts over or you raise it." />}
-      {LIMITS[open] && <LimitSheet key={open} title={`Limit: ${LIMITS[open][0].toLowerCase()}`} limit={budgets.limits[open]} check={outOfOrder(open, budgets.limits)} busy={busy === open} error={failed(open)} onSave={saveLimit} onClose={() => setOpen('')}
+      {LIMITS[open] && budgets?.limits && <LimitSheet key={open} title={`Limit: ${LIMITS[open][0].toLowerCase()}`} limit={budgets.limits[open]} check={outOfOrder(open, budgets.limits)} busy={busy === open} error={failed(open)} onSave={saveLimit} onClose={() => setOpen('')}
         hint={`Shared by every key in the workspace; ${LIMITS[open][1]}. When it's reached, they all stop, including your Möbius chats on OpenRouter.`} />}
     </div>
   )
