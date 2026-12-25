@@ -227,7 +227,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
                 {state === 'pending'
                   ? 'Allow the openrouter key on the two rankings addresses in Möbius (Settings › Keys › openrouter). This page updates by itself.'
                   : state === 'denied'
-                    ? 'The request was declined. You can ask again whenever you like.'
+                    ? 'The request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Allow rankings” here.'
                     : 'Rankings come from OpenRouter\'s Data API with the same key. Your key isn\'t allowed there yet: Möbius asks you once to add the two rankings addresses. Nothing is spent; the rankings are free.'}
               </div>
             </div>

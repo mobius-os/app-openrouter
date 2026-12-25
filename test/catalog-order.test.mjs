@@ -653,3 +653,33 @@ test('starting over keeps a list another window saved in the meantime', async (t
   assert.doesNotMatch(a.text(), /Start over/)
   assert.deepEqual(file(), repaired)
 })
+
+test('a declined request says where to let the app ask again, on every page', async (t) => {
+  const { mobius, openrouter, hold, open } = startMobius(t, pickOf(BASIC))
+  const refused = () => json({ error: 'denied', reason: 'not allowed' }, 403, { 'X-Vault-Denied': '1' })
+  const says = (view, button) => {
+    assert.ok(view.text().includes(`To be asked again, press “Let it ask again” in Settings › Keys, then “${button}” here.`), `no way to ${button}`)
+    assert.ok(view.find(button))
+  }
+  Object.assign(mobius, { keyAsk: 'denied', sitesAsk: 'denied' })
+  openrouter.activityAsk = 'denied'
+  openrouter.rankings = refused
+  const key = hold('no key', 'key')
+  const none = await open('no key')
+  await key.release(refused())
+  await none.press('Connect OpenRouter')
+  says(none, 'Connect OpenRouter')
+
+  mobius.keyAsk = 'granted'
+  const list = hold('declined', 'catalogue')
+  const a = await open('declined')
+  await list.release(refused())
+  await a.press('Connect activity')
+  says(a, 'Connect activity')
+  await a.press('Models')
+  await a.press('Allow the model list')
+  says(a, 'Allow the model list')
+  await a.press('Rankings')
+  await a.press('Allow rankings')
+  says(a, 'Allow rankings')
+})

@@ -638,7 +638,7 @@ export default function App({ appId, token }) {
   else if (request === 'pending') { dot = 'is-wait'; title = 'Waiting for your key'; sub = 'Paste your OpenRouter key in the Möbius card and allow it. This screen updates by itself.' }
   else if (keyState === 'rejected') { dot = 'is-bad'; title = 'OpenRouter rejected the key'; sub = 'The key may be deleted or disabled. Make a new one and replace it in Settings › Keys › openrouter.' }
   else if (request === 'granted') { dot = 'is-wait'; title = 'Key allowed — checking it'; sub = 'If this stays, press Check again.' }
-  else if (request === 'denied') { dot = 'is-bad'; title = 'Not connected'; sub = 'The key request was declined. You can ask again whenever you like.' }
+  else if (request === 'denied') { dot = 'is-bad'; title = 'Not connected'; sub = 'The key request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Connect OpenRouter” here.' }
   else if (request === 'paused') { dot = 'is-bad'; title = 'Paused'; sub = 'This app is switched off on the key\'s page in Settings › Keys. Switch it back on there.' }
   else { title = 'Not connected'; sub = 'Connect an OpenRouter key to use these models in Möbius.' }
 

@@ -191,7 +191,7 @@ function ModelChart({ data, models }) {
 const SETUP = {
   needed: ['Connect your activity', null],
   pending: ['Waiting for your key', 'Paste the management key in the Möbius card and allow it. This updates by itself.'],
-  denied: ['Activity not connected', 'The key request was declined. You can ask again whenever you like.'],
+  denied: ['Activity not connected', 'The key request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Connect activity” here.'],
   paused: ['Activity paused', `This app is switched off on the key's page in Settings › Keys › ${KEY}. Switch it back on there, then check again.`],
   rejected: ['OpenRouter refused the key', `It has to be a management key that can read analytics; the key that runs models can't. Make a new one and replace it in Settings › Keys › ${KEY}.`],
 }

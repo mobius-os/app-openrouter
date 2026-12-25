@@ -492,11 +492,11 @@ function CatalogRefused({ ask, onAllow }) {
     <div className="or-empty" role="status">
       <div>{pending
         ? 'Allow the model list in the Möbius card. This list updates by itself.'
-        : ask === 'denied' ? 'The request to read OpenRouter\'s model list was declined.'
+        : ask === 'denied' ? 'The request to read OpenRouter\'s model list was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Allow the model list” here.'
         : 'Möbius isn\'t letting this app read OpenRouter\'s model list yet. It\'s a read-only list; nothing is spent.'}</div>
       <button type="button" className="or-btn is-strong" onClick={onAllow} disabled={pending}>
         {pending ? <Clock width={16} height={16} /> : <Key width={16} height={16} />}
-        {pending ? 'Waiting for your OK…' : ask === 'denied' ? 'Ask again' : 'Allow the model list'}
+        {pending ? 'Waiting for your OK…' : 'Allow the model list'}
       </button>
       <div className="or-foot">You can also allow it in Settings › Keys › openrouter, under Used by.</div>
     </div>
