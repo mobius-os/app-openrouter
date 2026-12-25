@@ -266,17 +266,30 @@ test('a limit that can\'t be saved while OpenRouter is down says so, and the pag
   assert.match(a.text(), /Each month.*\$60\.00/)
 })
 
-test('trying again with a pop-up open survives losing what the pop-up shows', async (t) => {
-  const { a, or } = await start(t)
-  or.down = (path) => path.startsWith('/guardrails') && json({}, 502)
-  await a.press('Rules')
-  let answer
-  const later = new Promise((done) => { answer = done })
-  or.down = () => later.then(() => json({}, 502))
-  await a.press('Try again')
-  await a.press('Each month')
-  await settled(answer)
-  assert.match(a.text(), /Couldn't load your spending limits/)
+test('trying again closes a pop-up whose part could not be read, and it stays closed', async (t) => {
+  for (const [popup, broken, message] of [
+    ['Each month', '/guardrails', /Couldn't load your spending limits/],
+    ['Key limit', '/guardrails', /Couldn't load its spending limit/],
+    ['Blocked models', '/keys', /Couldn't load your privacy and model rules/],
+  ]) {
+    const { a, or } = await start(t)
+    or.down = (path) => path.startsWith(broken) && json({}, 502)
+    await a.press('Rules')
+    let answer
+    const later = new Promise((done) => { answer = done })
+    or.down = () => later.then(() => json({}, 502))
+    await a.press('Try again')
+    await a.press(popup)
+    assert.ok(a.box.querySelector('dialog'), popup)
+    await settled(answer)
+    assert.match(a.text(), message)
+    assert.equal(a.box.querySelector('dialog'), null, popup)
+    or.down = null
+    // The first one is for what the key covers.
+    await settled(() => [...a.box.querySelectorAll('button')].findLast((el) => el.textContent.trim() === 'Try again').click())
+    assert.ok(a.find(popup), popup)
+    assert.equal(a.box.querySelector('dialog'), null, popup)
+  }
 })
 
 test('a privacy rule is on only once OpenRouter says it is', async (t) => {

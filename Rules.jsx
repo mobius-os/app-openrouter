@@ -210,6 +210,9 @@ export function RulesPage({ token, keyState, account, models, retention, askKey,
   const { key, rules, budgets } = data || {}
   const values = rules?.values || {}
   const list = LISTS.find((x) => x.field === open)
+  // Trying again can lose the part an open pop-up works with: the pop-up closes, and stays closed.
+  const lost = Boolean(list ? rules?.error : LIMITS[open] ? budgets?.error : open && !key?.hash)
+  useEffect(() => { if (lost) setOpen('') }, [lost])
   const modelChoices = useChoices(token, 'models', list?.kind === 'models' || Boolean(values.allowed_models?.length || values.ignored_models?.length))
   const providerChoices = useChoices(token, 'providers', list?.kind === 'providers' || Boolean(values.allowed_providers?.length || values.ignored_providers?.length))
   const choicesOf = (x) => x.kind === 'models' ? modelChoices : providerChoices
