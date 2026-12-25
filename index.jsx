@@ -273,13 +273,24 @@ export default function App({ appId, token }) {
     } catch (e) { setModelsError(e.message) }
   }, [providerId, token])
 
+  // Asks OpenRouter through the vault, which adds the key. Null when the vault says
+  // this app may not. It marks its other failures the same way (OpenRouter can't
+  // be reached, a locked key): those throw its reason, like any failed request.
+  const askOpenRouter = async (path, options) => {
+    const res = await fetch(`/api/keys/use/${KEY}/${HOST}${path}`, { headers: auth, ...options })
+    if (!res.headers.get('X-Vault-Denied')) return res
+    if (res.status === 403 || res.status === 404) return null
+    const { reason } = await res.json().catch(() => ({}))
+    throw new Error(reason?.replace(/\.$/, '') || `Möbius answered ${res.status}`)
+  }
+
   // Borrowing the key for OpenRouter's own key details is the connection
   // check: the vault refuses until the owner allows the key, and OpenRouter
   // answers 401 for a key it does not accept.
   const checkKey = useCallback(async () => {
     try {
-      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/key`, { headers: auth })
-      if (res.headers.get('X-Vault-Denied')) { setKeyState('none'); setAccount(null); return false }
+      const res = await askOpenRouter('/api/v1/key')
+      if (!res) { setKeyState('none'); setAccount(null); return false }
       if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
       if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
       setAccount((await res.json()).data || null)
@@ -293,8 +304,8 @@ export default function App({ appId, token }) {
 
   // OpenRouter's catalogue, or null when the vault refuses the read.
   const readCatalog = async (signal) => {
-    const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth, signal })
-    if (res.headers.get('X-Vault-Denied')) return null
+    const res = await askOpenRouter('/api/v1/models', { signal })
+    if (!res) return null
     if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
     return (await res.json()).data || []
   }

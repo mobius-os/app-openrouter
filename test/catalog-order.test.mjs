@@ -263,10 +263,15 @@ test('Home opens Möbius\'s model controls where Möbius has them, and points to
 test('Model settings stays when the key check fails or OpenRouter rejects the key, not without a key', async (t) => {
   window.mobius = { modelControls: { open: async () => true } }
   t.after(() => { delete window.mobius })
+  // The vault marks all its own answers the same way, whatever went wrong.
+  const vault = (status, reason) => json({ error: 'denied', reason }, status, { 'X-Vault-Denied': '1' })
   const answers = [
     ['failed', () => json({}, 503), /Couldn't check your connection/, true],
+    ['unreachable', () => vault(502, 'openrouter.ai could not be resolved'), /Couldn't check your connection.*openrouter\.ai could not be resolved\. Your key/, true],
+    ['locked', () => vault(423, 'openrouter is locked. The owner unlocks it in Settings › Keys.'), /Couldn't check your connection.*Settings › Keys\. Your key/, true],
     ['rejected', () => json({}, 401), /OpenRouter rejected the key/, true],
-    ['no key', () => json({}, 403, { 'X-Vault-Denied': '1' }), /Not connected/, false],
+    ['not allowed', () => vault(403, 'not allowed'), /Not connected/, false],
+    ['no key', () => vault(404, 'no such key'), /Not connected/, false],
   ]
   for (const [who, answer, status, shown] of answers) {
     const { openrouter, open } = startMobius(t, pickOf(BASIC))
@@ -295,4 +300,14 @@ test('Pressing Model settings again while its sheet is open does nothing, and it
   await home.press('Model settings')
   assert.equal(opened, 2)
   await settled(() => close())
+})
+
+test('A model list Möbius couldn\'t fetch is shown as a failure to retry, not as one to allow', async (t) => {
+  const { hold, open } = startMobius(t, pickOf(BASIC))
+  const read = hold('A', 'catalogue')
+  const a = await open('A')
+  await read.release(json({ error: 'upstream', reason: 'openrouter.ai could not be resolved' }, 502, { 'X-Vault-Denied': '1' }))
+  assert.doesNotMatch(a.text(), /isn't letting this app read/)
+  await a.press('Models')
+  assert.match(a.text(), /Couldn't load OpenRouter's models\. openrouter\.ai could not be resolved/)
 })
