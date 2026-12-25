@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRotateCw, ArrowUpRight, Brain, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
-import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, useRetention, useStats } from './Models.jsx'
+import { ArrowRotateCw, ArrowUpRight, BarChart, Brain, Clock, Cube, Home, Key, ShieldCheck, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
+import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, usable, useRetention, useStats } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
-import { ACTIVITY_REQUEST, Dashboard, DASHBOARD_CSS } from './Dashboard.jsx'
-import { borrow, HOST } from './vault.js'
+import { ACTIVITY_REQUEST, ActivityPage, Credits, DASHBOARD_CSS } from './Dashboard.jsx'
+import { HeldRequests, KeySpot } from './KeySetup.jsx'
+import { MANAGE_CSS, MANAGE_REQUEST } from './manage.jsx'
+import { RulesPage } from './Rules.jsx'
+import { signal, useErrorSignal } from './signal.js'
+import { borrow, HOST, VAULT_KEY as KEY } from './vault.js'
 import manifest from './mobius.json'
 
-// The vault key Möbius's model relay sends to OpenRouter. It must match
-// `model_provider.secret_name` in mobius.json.
-const KEY = 'openrouter'
 const KEY_REQUEST = {
   key: KEY,
   reason: 'Sends your Möbius chats to the OpenRouter models you pick, and shows this key\'s spending, model prices and OpenRouter\'s public rankings.',
@@ -89,9 +90,19 @@ async function updatePick(appId, auth, change) {
 // 980px one segmented bar of views under the header.
 const PAGES = [
   { id: 'home', label: 'Home', Icon: Home },
+  { id: 'activity', label: 'Activity', Icon: BarChart },
   { id: 'models', label: 'Models', Icon: Cube },
   { id: 'rankings', label: 'Rankings', Icon: TrophyTop },
+  { id: 'rules', label: 'Rules', Icon: ShieldCheck },
 ]
+const KEY_NAMES = [KEY, ACTIVITY_REQUEST.key, MANAGE_REQUEST.key]
+
+// The page, and model, last shown here, if Möbius kept it across a reload.
+function savedPlace() {
+  const { page, model } = window.mobius?.nav?.location || {}
+  if (!PAGES.some(({ id }) => id === page)) return { page: 'home', model: null }
+  return { page, model: page === 'models' && typeof model === 'string' ? model : null }
+}
 
 const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
 
@@ -125,11 +136,11 @@ const CSS = `
   .or-seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; }
   .or-seg button { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     min-height: 34px; padding: 0 6px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 500 13px var(--font); cursor: pointer; }
-  .or-seg button[aria-pressed="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); font-weight: 600; }
+  .or-seg button[aria-current] { background: var(--sel-fill, var(--surface-2)); color: var(--text); font-weight: 600; }
   .or-seg button:focus-visible { outline: 2px solid var(--or-ring); outline-offset: -2px; }
   @media (max-width: 980px) {
     .or-layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
-    .or-main { padding: 0 16px 48px; }
+    .or-main { padding: 0 16px 48px; scroll-padding-top: calc(56px + var(--or-tap, 0px)); }   /* clear of the menu */
     .or-rail { display: none; }
     .or-seg-bar { display: block; }
     .or-header { padding: max(8px, env(safe-area-inset-top)) 16px 8px; }
@@ -151,8 +162,13 @@ const CSS = `
   .or-status-top .or-dot { margin: 6px 1px 0; }
   /* Stands in for a card that is loading. Usage's is as tall as its card, so nothing moves when it arrives. */
   .or-wait { height: 96px; border-radius: 12px; background: var(--surface-2); animation: or-pulse 1.6s ease-in-out infinite; }
-  .or-wait.is-usage { height: calc(186px + var(--or-tap, 0px)); }
-  @container or-main (max-width: 560px) { .or-wait.is-usage { height: calc(223.5px + var(--or-tap, 0px)); } }
+  .or-wait.is-usage { height: calc(240px + var(--or-tap, 0px)); }
+  @container or-main (max-width: 560px) { .or-wait.is-usage { height: calc(277.5px + var(--or-tap, 0px)); } }
+  /* Out of the flow until Möbius gives it its card's height, so an empty one adds no gap. */
+  .or-card, .or-empty, .or-spend-row { position: relative; }
+  .or-key-spot { position: absolute; width: 100%; }
+  .or-key-spot[style*="height"]:not([style*="height: 0px"]) { position: static; flex: 0 0 100%; }
+  .or-spend-row > .or-key-spot { margin: 8px 0; }
   .or-dot.is-on { background: var(--green); }
   .or-dot.is-wait { background: var(--warning); animation: or-pulse 1.6s ease-in-out infinite; }
   .or-dot.is-bad { background: var(--danger); }
@@ -167,10 +183,10 @@ const CSS = `
   .or-btn { min-height: 34px; padding: 0 13px; border-radius: 8px; font: 600 13.5px var(--font); display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer;
     background: var(--btn-fill, var(--surface-2)); border: 1px solid var(--btn-edge, var(--border)); color: var(--text); text-decoration: none; white-space: nowrap; }
   .or-btn svg { flex: none; }
-  .or-btn:hover { background: var(--btn-fill-hover, var(--surface-2)); }
+  @media (hover: hover) { .or-btn:hover { background: var(--btn-fill-hover, var(--surface-2)); } }
   .or-btn.is-strong { background: var(--strong-fill, var(--text)); color: var(--strong-fg, var(--bg)); border-color: transparent; }
   .or-btn.is-ghost { background: transparent; border-color: var(--border); font-weight: 500; }
-  .or-btn.is-ghost:hover { background: var(--hover-wash, var(--surface-2)); }
+  @media (hover: hover) { .or-btn.is-ghost:hover { background: var(--hover-wash, var(--surface-2)); } }
   .or-btn.is-ghost svg { color: var(--muted); }
   .or-btn:disabled { opacity: 0.5; cursor: default; }
   .or-btn:focus-visible, .or-link:focus-visible { outline: 2px solid var(--or-ring); outline-offset: 2px; }
@@ -191,7 +207,7 @@ const CSS = `
   .or-chip { position: relative; min-height: 28px; padding: 0 10px; border-radius: 7px; font: 500 13px var(--font); display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
     background: transparent; border: 1px solid var(--border); color: var(--text); white-space: nowrap; }
   .or-chip svg { color: var(--muted); }
-  .or-chip:hover { background: var(--hover-wash, var(--surface-2)); }
+  @media (hover: hover) { .or-chip:hover { background: var(--hover-wash, var(--surface-2)); } }
   .or-chip:disabled { opacity: 0.5; cursor: default; }
   .or-chip:focus-visible { outline: 2px solid var(--or-ring); outline-offset: 2px; }
   .or-search { display: flex; align-items: center; gap: 8px; background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 0 3px 0 11px; }
@@ -205,7 +221,7 @@ const CSS = `
   .or-search-clear:focus-visible { outline: 2px solid var(--or-ring); }
   /* A thumb gets full-size controls; a mouse gets Möbius's compact ones. */
   @media (pointer: coarse) {
-    .or-wait { --or-tap: 10px; }   /* its button's extra height */
+    .or-wait, .or-main { --or-tap: 10px; }   /* a button's extra height */
     .or-seg button, .or-btn, .or-checked .or-btn, .or-rail-item, .or-search input { min-height: 44px; }
     .or-search-clear { width: 44px; height: 44px; }
     .or-chip { min-height: 34px; }
@@ -264,15 +280,18 @@ function Spending({ account }) {
 
 export default function App({ appId, token }) {
   const auth = { Authorization: `Bearer ${token}` }
-  const [page, setPage] = useState('home')
+  const [saved] = useState(savedPlace)
+  const [page, setPage] = useState(saved.page)
   const mainRef = useRef(null)
   // The model whose own screen is open on the Models page. Back closes it, to
   // the same place in the list with that model's row focused again.
   const [modelId, setModelId] = useState(null)
   const modelNav = useRef(null)
   const listPlace = useRef({ top: 0, id: null })
+  const [reopen, setReopen] = useState(saved.model)   // a model to open again once the lists are in
   const closeModel = useCallback(() => { modelNav.current?.close(); modelNav.current = null; setModelId(null) }, [])
   const openModel = async (id) => {
+    setReopen(null)
     const place = { top: mainRef.current?.scrollTop || 0, id }
     const show = () => { listPlace.current = place; setPage('models'); setModelId(id) }
     if (!window.mobius?.nav) { show(); return }
@@ -294,7 +313,7 @@ export default function App({ appId, token }) {
     const target = modelId ? main.querySelector('#or-detail-h') : [...main.querySelectorAll('[data-model]')].find((el) => el.dataset.model === id)
     target?.focus({ preventScroll: true })
   }, [modelId])
-  const go = useCallback((id) => { listPlace.current = { top: 0, id: null }; closeModel(); setPage(id); mainRef.current?.scrollTo?.(0, 0) }, [closeModel])
+  const go = useCallback((id) => { listPlace.current = { top: 0, id: null }; closeModel(); setReopen(null); setPage(id); mainRef.current?.scrollTo?.(0, 0) }, [closeModel])
   const [models, setModels] = useState(null)      // this provider's rows from Möbius's model list
   const [defaultModel, setDefaultModel] = useState(null)
   const [modelsError, setModelsError] = useState('')
@@ -306,6 +325,10 @@ export default function App({ appId, token }) {
   const [busy, setBusy] = useState(false)
   const [account, setAccount] = useState(null)
   const [checkedAt, setCheckedAt] = useState(0)
+  // The key as last seen working, so Rules still knows which one Möbius
+  // uses, and its workspace, once it is turned off.
+  const lastAccount = useRef(null)
+  if (account) lastAccount.current = account
   const [error, setError] = useState('')
   // The failed edit that found the saved pick unusable: its message, while shown, offers to start over.
   const [unusable, setUnusable] = useState(null)   // { error, pick }
@@ -322,7 +345,7 @@ export default function App({ appId, token }) {
   const providerId = `app-${appId}`
   const connected = keyState === 'ok'
   const checking = keyState === 'checking' && !error
-  const retention = useRetention(token, page === 'models')
+  const retention = useRetention(token, page === 'models' || page === 'rules')
   const [stats, askStats] = useStats(token, page === 'models')
 
   // Möbius's model list says which models this app adds (its `available`
@@ -392,6 +415,13 @@ export default function App({ appId, token }) {
   }, [token])
 
   const byId = indexById(catalog)
+
+  useEffect(() => { window.mobius?.nav?.setLocation?.({ page, model: modelId || reopen }) }, [page, modelId, reopen])
+  useEffect(() => {
+    if (!reopen) return
+    if (models?.some((m) => m.id === reopen) || (byId[reopen] && usable(byId[reopen]))) openModel(reopen)
+    else if (catalogState === 'ok') setReopen(null)
+  }, [reopen, models, catalogState])
 
   // Changes the saved pick, one change at a time. A save counts only once Möbius
   // offers it; otherwise it is undone. Resolves to whether the change went through.
@@ -495,8 +525,12 @@ export default function App({ appId, token }) {
       default_model: rows.some((row) => row.id === kept) ? kept : rows[0].id,
     }
   })
-  const addModel = (m) => m && editPick((base) => base.models.some((row) => row.id === m.id) ? base.models : [...base.models, entryFromCatalog(m)])
-  const removeModel = (id) => editPick((base) => base.models.filter((row) => row.id !== id))
+  const addModel = async (m) => {
+    if (m && await editPick((base) => base.models.some((row) => row.id === m.id) ? base.models : [...base.models, entryFromCatalog(m)])) signal('item_created', { type: 'model' })
+  }
+  const removeModel = async (id) => {
+    if (await editPick((base) => base.models.filter((row) => row.id !== id))) signal('item_deleted', { type: 'model' })
+  }
   // Replaces an unusable pick with the manifest's own list, which Möbius is
   // offering meanwhile and never refuses for a clash. Only that pick: one saved
   // since by another window may be fine.
@@ -526,6 +560,7 @@ export default function App({ appId, token }) {
     return body
   }, [askVault])
   const askActivity = useCallback(() => askVault(ACTIVITY_REQUEST), [askVault])
+  const askManage = useCallback(() => askVault(MANAGE_REQUEST), [askVault])
   const [activityVersion, setActivityVersion] = useState(0)   // a new one reads it afresh
 
   const refresh = useCallback(async () => {
@@ -542,8 +577,9 @@ export default function App({ appId, token }) {
     setBusy(false)
   }
 
+  const refreshActivity = () => setActivityVersion((n) => n + 1)
   const refreshHome = async () => {
-    setBusy(true); setActivityVersion((n) => n + 1)
+    setBusy(true); refreshActivity()
     await refresh()
     setBusy(false)
   }
@@ -588,6 +624,18 @@ export default function App({ appId, token }) {
     pollRef.current = setInterval(tick, 4000)
     return () => clearInterval(pollRef.current)
   }, [request, ask, refresh])
+
+  // The first time the key's state and the models are both in.
+  const ready = useRef(false)
+  useEffect(() => {
+    if (ready.current || keyState === 'checking' || !(models || modelsError)) return
+    ready.current = true
+    signal('app_ready', { item_count: models?.length || 0, connected })
+  }, [keyState, models, modelsError])
+  useErrorSignal('app', error)
+  useErrorSignal('key', keyState === 'failed' ? keyError : '')
+  useErrorSignal('models', modelsError)
+  useErrorSignal('catalogue', catalogState === 'error' ? catalogError : '')
 
   const askRankings = useCallback(() => ask(RANKINGS_REQUEST), [ask])
 
@@ -652,7 +700,8 @@ export default function App({ appId, token }) {
 
   return (
     <div className="or-root">
-      <style>{CSS + MODELS_CSS + RANKINGS_CSS + DASHBOARD_CSS}</style>
+      <style>{CSS + MODELS_CSS + RANKINGS_CSS + DASHBOARD_CSS + MANAGE_CSS}</style>
+      <HeldRequests names={KEY_NAMES} />
       <header className="or-header">
         <div className="or-brand">
           <Logo />
@@ -677,13 +726,13 @@ export default function App({ appId, token }) {
         </aside>
         <main className="or-main" ref={mainRef}>
           <div className="or-seg-bar">
-            <div className="or-seg" role="group" aria-label="OpenRouter views">
+            <nav className="or-seg" aria-label="OpenRouter">
               {PAGES.map(({ id, label, Icon }) => (
-                <button key={id} type="button" aria-pressed={page === id} onClick={() => go(id)}>
+                <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
                   <Icon width={16} height={16} aria-hidden="true" /> {label}
                 </button>
               ))}
-            </div>
+            </nav>
           </div>
 
           {page === 'rankings' ? (
@@ -695,6 +744,11 @@ export default function App({ appId, token }) {
               catalogAsk={catalogAsk} onAllowCatalog={allowCatalog}
               onAdd={addModel} onRemove={removeModel} onConnect={() => go('home')}
               openId={modelId} onOpen={openModel} onBack={closeModel} retention={retention} stats={stats} askStats={askStats} />
+          ) : page === 'activity' ? (
+            <ActivityPage token={token} catalog={catalog} version={activityVersion} onRefresh={refreshActivity} askKey={askActivity} />
+          ) : page === 'rules' ? (
+            <RulesPage token={token} ready={keyState !== 'checking'} account={lastAccount.current} models={models || []} retention={retention} askKey={askManage} askVault={askVault}
+              onChanged={() => { checkKey(); if (connected) loadCatalog() }} />
           ) : (
             <div className="or-wrap is-wide">
               <header className="or-page-head">
@@ -728,7 +782,9 @@ export default function App({ appId, token }) {
                   </ol>
                 )}
 
+                {!connected && <KeySpot name={KEY} onAnswered={request === 'pending' ? connect : checkAgain} />}
                 {connected && account && <Spending account={account} />}
+                {connected && <Credits token={token} version={activityVersion} askVault={askVault} onActivity={() => go('activity')} />}
 
                 {error && <div className="or-note is-bad"><Warning width={16} height={16} /> {error}</div>}
                 {connected && catalogState === 'refused' && (
@@ -756,8 +812,6 @@ export default function App({ appId, token }) {
                   </a>
                 </div>
               </section>}
-
-              {(connected || checking) && <Dashboard ready={connected} token={token} catalog={catalog} version={activityVersion} askKey={askActivity} />}
 
               <p className="or-foot">
                 You pay OpenRouter directly; Möbius doesn't record costs for these models. Each chat you run on them is sent to

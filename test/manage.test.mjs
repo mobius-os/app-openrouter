@@ -1,0 +1,254 @@
+// The Rules page and the credits line, against a stand-in OpenRouter account.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { BASIC, dom, GEMINI, json, OPUS, pickOf, settled, startMobius } from './harness.mjs'
+
+const dialog = dom.window.HTMLDialogElement.prototype
+dialog.showModal ??= function () { this.setAttribute('open', '') }
+dialog.close ??= function () { this.removeAttribute('open'); this.dispatchEvent(new dom.window.Event('close')) }
+
+const says = (message, status) => json({ error: { code: status, message } }, status)
+const keyRow = (hash, over = {}) => ({ hash, name: hash, label: `sk-${hash}`, disabled: false, limit: null, limit_remaining: null, limit_reset: null, usage: 1.5,
+  created_at: '2026-01-01T00:00:00Z', last_used_at: null, expires_at: null, workspace_id: 'ws-1', ...over })
+const MINE = keyRow('mobius', { limit: 20, limit_remaining: 5, limit_reset: 'weekly', usage: 60 })
+
+// An account with one workspace. `sent` records every change asked for.
+function account(openrouter, { keys = [MINE, keyRow('laptop')], rules = {}, budgets = [] } = {}) {
+  const or = { keys, rules, budgets, sent: [], refuse: null, scope: null }
+  openrouter.key = { label: MINE.label, workspace_id: 'ws-1', usage: 60, limit: 20, limit_remaining: 5, limit_reset: 'weekly',
+    budgets: [{ scope: 'workspace', reset_interval: 'monthly', limit_usd: 50, spend_usd: 12, remaining_usd: 38 }] }
+  openrouter.manage = (method, path, body, headers) => {
+    if (method !== 'GET') { or.sent.push({ method, path, body, headers }); if (or.refuse) return or.refuse() }
+    const [, kind, id, , interval] = path.split('?')[0].split('/')
+    if (kind === 'keys') {
+      if (method === 'GET') { const from = Number(new URLSearchParams(path.split('?')[1]).get('offset')); return json({ data: or.keys.slice(from, from + 100) }) }
+      const row = or.keys.find((x) => x.hash === id)
+      Object.assign(row, body)
+      return json({ data: row })
+    }
+    if (path.startsWith('/workspaces?')) return or.scope?.() || json({ data: [{ id: 'ws-1' }], total_count: 1 })
+    if (kind === 'workspaces' && interval === undefined && !path.endsWith('/budgets')) return json({ data: { id: 'ws-1', name: or.name || 'Default', default_guardrail_id: 'g-1' } })
+    if (kind === 'workspaces') return method === 'GET' ? json({ data: or.budgets }) : json({ data: {} })
+    if (kind === 'guardrails') { if (method === 'PATCH') Object.assign(or.rules, body); return json({ data: { ...or.rules } }) }
+  }
+  return or
+}
+const type = (view, label, value) => settled(() => {
+  const input = [...view.box.querySelectorAll('dialog label')].find((el) => el.textContent.startsWith(label)).querySelector('input, select')
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value)
+  input.dispatchEvent(new dom.window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+})
+const tick = (view, name) => settled(() => [...view.box.querySelectorAll('dialog .or-check')].find((el) => el.textContent.startsWith(name)).querySelector('input').click())
+const toggle = (view, label) => settled(() => [...view.box.querySelectorAll('[role="switch"]')].find((el) => document.getElementById(el.getAttribute('aria-labelledby'))?.textContent === label).click())
+const alert = (view) => [...view.box.querySelectorAll('[role="alert"]')].map((el) => el.textContent.trim()).join(' ')
+const start = async (t, page, options) => {
+  const mobius = startMobius(t, pickOf(BASIC, [OPUS, GEMINI]))
+  const or = account(mobius.openrouter, options)
+  const a = await mobius.open('A')
+  if (page) await a.press(page)
+  return { ...mobius, or, a }
+}
+
+test('Home shows the credits left, and warns when they are low or gone', async (t) => {
+  const { openrouter, a } = await start(t)
+  for (const [used, shown] of [[60, /\$40\.00 credits left\$60\.00 used of \$100\.00/], [97, /\$3\.00 credits left.*Running low/], [100, /\$0\.00 credits left.*Only free models work/], [100.5, /-\$0\.50 credits left.*Below zero\. OpenRouter chats stop/]]) {
+    openrouter.credits = () => json({ data: { total_credits: 100, total_usage: used } })
+    await a.press('Refresh')
+    assert.match(a.text(), shown)
+  }
+})
+
+test('credits point to Activity until its key is there, then ask for the one permission they lack', async (t) => {
+  const { openrouter, a } = await start(t)
+  assert.match(a.text(), /Connect your activity to see your credits/)
+  assert.equal(a.find('Show credits left'), undefined)
+
+  openrouter.activity = () => []   // the key is there, but credits aren't allowed yet
+  await a.press('Refresh')
+  assert.ok(a.find('Show credits left'))
+  assert.equal(a.find('Open Activity'), undefined)
+  openrouter.credits = () => json({ data: { total_credits: 100, total_usage: 60 } }); openrouter.activityAsk = 'granted'
+  await a.press('Show credits left')
+  assert.match(a.text(), /\$40\.00 credits left/)
+})
+
+test('Rules asks for its key only when the owner presses the button', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  const a = await open('A')
+  await a.press('Rules')
+  assert.match(a.text(), /Connect your management key/)
+  await a.press('Connect management key')
+  assert.match(a.text(), /Waiting for your key/)
+  account(openrouter); openrouter.manageAsk = 'granted'
+  await settled(() => t.mock.timers.tick(4000))
+  assert.match(a.text(), /Workspace limits/)
+})
+
+test('the app works with one key: there is no way to make, see or delete others', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  assert.doesNotMatch(a.text(), /laptop/)
+  for (const gone of ['Keys', 'New key', 'Delete']) assert.equal(a.find(gone), undefined, gone)
+  assert.deepEqual(or.sent, [])
+})
+
+test('a workspace is named once, whatever it is called', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC)), or = account(openrouter)
+  for (const [name, shown] of [['Default Workspace', 'your Default Workspace.'], ['Team', 'your Team workspace.']]) {
+    or.name = name
+    const a = await open(name)
+    await a.press('Rules')
+    assert.ok(a.text().includes(`cover every key in ${shown}`), name)
+  }
+})
+
+test('Rules finds the key Möbius uses among all of them and shows its limit', async (t) => {
+  const { a } = await start(t, 'Rules', { keys: [...Array.from({ length: 120 }, (_, i) => keyRow(`key-${i}`)), MINE] })
+  assert.match(a.text(), /Your Möbius key.*mobius\$20\.00\$15\.00 spent this week/)
+})
+
+test('a key limit is saved on that key alone, and sends only what changed', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  await a.press('Key limit')
+  await type(a, 'Spending limit', '30')
+  await a.press('Save')
+  await a.press('Key limit')
+  await type(a, 'Starts over', 'monthly')
+  await a.press('Save')
+  assert.match(a.text(), /\$30\.00.*spent this month/)
+  await a.press('Key limit')
+  await a.press('Remove limit')
+  assert.deepEqual(or.sent.map(({ method, path, body }) => ({ method, path, body })),
+    [{ limit: 30 }, { limit_reset: 'monthly' }, { limit: null, limit_reset: null }].map((body) => ({ method: 'PATCH', path: '/keys/mobius', body })))
+  assert.match(a.text(), /Key limitmobiusNo limit/)
+})
+
+test('a key that can\'t be told apart is not changed', async (t) => {
+  const { a } = await start(t, 'Rules', { keys: [MINE, { ...MINE, hash: 'twin' }] })
+  assert.match(a.text(), /didn't list the key Möbius uses/)
+  assert.equal(a.find('Key limit'), undefined)
+  assert.ok(a.find('Each month'))
+})
+
+test('an amount that could mean two things is not guessed', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  await a.press('Key limit')
+  for (const amount of ['1,000', '-5', 'ten', '0', '']) {
+    await type(a, 'Spending limit', amount)
+    await a.press('Save')
+    assert.match(alert(a), /Enter dollars above 0/, amount)
+  }
+  assert.deepEqual(or.sent, [])
+})
+
+test('a read-only key is told apart from a change that may have gone through', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  or.refuse = () => says('Management key does not have permission for this request', 403)
+  await a.press('Key limit')
+  await type(a, 'Spending limit', '30')
+  await a.press('Save')
+  assert.match(alert(a), /may be read-only/)
+  assert.doesNotMatch(alert(a), /may have gone through/)
+  or.refuse = () => json({}, 502)
+  await a.press('Save')
+  assert.match(alert(a), /may have gone through/)
+})
+
+test('a workspace limit follows OpenRouter\'s order of periods', async (t) => {
+  const { a, or } = await start(t, 'Rules', { budgets: [{ reset_interval: 'monthly', limit_usd: 50 }] })
+  assert.match(a.text(), /Each month.*\$50\.00.*\$12\.00 spent/)
+  await a.press('Each week')
+  await type(a, 'Spending limit', '60')
+  await a.press('Save')
+  assert.match(alert(a), /has to be less than the “each month” limit of \$50\.00/)
+  await type(a, 'Spending limit', '20')
+  await a.press('Save')
+  assert.deepEqual([or.sent[0].method, or.sent[0].path, or.sent[0].body], ['PUT', '/workspaces/ws-1/budgets/weekly', { limit_usd: 20 }])
+  await a.press('Each month')
+  await a.press('Remove limit')
+  assert.deepEqual([or.sent[1].method, or.sent[1].path], ['DELETE', '/workspaces/ws-1/budgets/monthly'])
+})
+
+test('a privacy rule is on only once OpenRouter says it is', async (t) => {
+  const { a, or } = await start(t, 'Rules')
+  const label = 'Block training on paid models', on = () => a.box.querySelector('[aria-labelledby="or-p-paid"]').getAttribute('aria-checked')
+  or.refuse = () => json({ data: {} })
+  await toggle(a, label)
+  assert.equal(on(), 'false')
+  assert.match(alert(a), /didn't apply this change/)
+  or.refuse = null
+  await toggle(a, label)
+  assert.equal(on(), 'true')
+  await toggle(a, label)
+  assert.deepEqual(or.sent.map((x) => x.body.enable_paid_model_training), [false, false, null])
+})
+
+test('keeping nothing covers every model group and leaves out abuse retention', async (t) => {
+  const { a, or } = await start(t, 'Rules', { rules: { enforce_zdr_openai: true } })
+  assert.match(a.text(), /On now only for OpenAI models/)
+  await toggle(a, 'Only providers that keep nothing')
+  const { body } = or.sent[0]
+  for (const group of ['anthropic', 'openai', 'google', 'xai', 'other']) assert.equal(body[`enforce_zdr_${group}`], true)
+  for (const group of ['google', 'openai', 'other']) assert.equal(body[`allow_safety_retention_${group}`], false)
+})
+
+const models = [{ id: OPUS, canonical_slug: `${OPUS}-2026`, name: 'Claude Opus 5.6' }, { id: GEMINI, canonical_slug: GEMINI, name: 'Gemini Helium' }]
+
+test('a model rule warns when it stops a model Möbius uses, by either of its ids', async (t) => {
+  const { openrouter, or, a } = await start(t, null, { rules: { ignored_models: [`${OPUS}-2026`] } })
+  openrouter.publicModels = models
+  await a.press('Rules')
+  assert.match(a.text(), /Möbius chats can't use Claude Opus 5\.6 with these rules/)
+  await a.press('Blocked models')
+  await tick(a, 'Claude Opus 5.6')
+  await tick(a, 'Gemini Helium')
+  assert.match(a.text(), /won't be able to use Gemini Helium/)
+  await a.press('Save (1)')
+  assert.deepEqual(or.sent[0].body, { ignored_models: [GEMINI] })
+})
+
+test('a list changed somewhere else meanwhile is not overwritten', async (t) => {
+  const { openrouter, or, a } = await start(t, null)
+  openrouter.publicModels = models
+  await a.press('Rules')
+  await a.press('Blocked models')
+  await tick(a, 'Gemini Helium')
+  or.rules.ignored_models = [OPUS]
+  await a.press('Save (1)')
+  assert.match(alert(a), /changed somewhere else/)
+  assert.deepEqual(or.sent, [])
+})
+
+test('a key for one workspace is told apart, and its spending limits are view-only', async (t) => {
+  const { a, or } = await start(t, 'Rules', { budgets: [{ reset_interval: 'monthly', limit_usd: 50 }] })
+  assert.match(a.text(), /covers your whole account/)
+  assert.ok(a.find('Each month'))
+  or.scope = () => says('Management key is scoped to a workspace; this request requires an organization-scoped management key', 403)
+  await a.press('Home')
+  await a.press('Rules')
+  assert.match(a.text(), /covers only this workspace/)
+  assert.match(a.text(), /View only.*Each month.*\$50\.00/)
+  assert.equal(a.find('Each month'), undefined)
+  assert.ok(a.find('Blocked models'))
+})
+
+test('a scope OpenRouter does not name is not guessed', async (t) => {
+  const { a, or } = await start(t)
+  or.scope = () => says('Management key does not have permission for this request', 403)
+  await a.press('Rules')
+  assert.match(a.text(), /won't say what your management key covers/)
+  assert.ok(a.find('Each month'))
+})
+
+test('a key allowed before the scope check still works, and is asked about only by its button', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { openrouter, a, or } = await start(t)
+  or.scope = () => json({}, 403, { 'X-Vault-Denied': '1' })
+  await a.press('Rules')
+  assert.match(a.text(), /Key limit/)
+  await a.press('Check key scope')
+  assert.match(a.text(), /Allow it in the Möbius card/)
+  or.scope = null; openrouter.manageAsk = 'granted'
+  await settled(() => t.mock.timers.tick(4000))
+  assert.match(a.text(), /covers your whole account/)
+})

@@ -1,6 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRotateCw, ArrowUp, ArrowUpRight, Check, ChevronDown, Clock, Key, Filter, Plus, Search, Trash, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
+import { KeySpot } from './KeySetup.jsx'
 import { MakerLogo } from './Logos.jsx'
+import { VAULT_KEY } from './vault.js'
 
 // Shared model helpers: index.jsx uses them to save the owner's pick.
 
@@ -106,7 +108,7 @@ const plain = (s) => (s || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/
 const priceOf = (v) => { const n = Number(v ?? NaN); return n >= 0 ? n : NaN }
 
 // OpenRouter's public lists need no key, so they never add a site to the vault ask.
-async function readPublic(path, token, signal) {
+export async function readPublic(path, token, signal) {
   const res = await fetch(`/api/proxy?url=${encodeURIComponent(`https://openrouter.ai/api/${path}`)}`,
     { headers: { Authorization: `Bearer ${token}` }, signal })
   if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
@@ -360,7 +362,7 @@ export const MODELS_CSS = `
   .or-table .or-c-name { width: 100%; text-align: left; white-space: normal; }
   .or-table .is-dim { color: var(--muted); }
   .or-table .or-c-acts { padding-left: 0; padding-right: 10px; }
-  .or-unit { font-size: 12px; opacity: .75; }
+  .or-unit { font-size: 12px; }
   .or-sort { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .or-sort:focus-visible { outline: 2px solid var(--or-ring); outline-offset: 3px; border-radius: 4px; }
   @media (hover: hover) { .or-sort:hover { color: var(--text); } }
@@ -398,10 +400,11 @@ export const MODELS_CSS = `
     background: var(--surface-2); color: var(--muted); }
   .or-empty { padding: 26px 18px; text-align: center; color: var(--muted); font-size: 13.5px; line-height: 1.5;
     border: 1px solid var(--border); border-radius: 12px; display: grid; gap: 12px; justify-items: center; }
-  .or-showmore { width: 100%; border: 0; border-top: 1px solid var(--or-hair); border-radius: 0; background: none; font-weight: 500; min-height: 40px; }
+  .or-showmore { width: 100%; border: 0; border-top: 1px solid var(--or-hair); border-radius: 0; background: none; font-weight: 500; min-height: 44px; }
   .or-showmore:focus-visible { outline-offset: -2px; }
   .or-section { display: grid; gap: 8px; }
   .or-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .or-section h2 { margin: 0; font: inherit; }
   .or-section-title { display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 0; border: 0; background: none; color: var(--text);
     font: 600 14.5px var(--font); letter-spacing: -.005em; cursor: pointer; min-height: 30px; }
   .or-section-title:focus-visible { outline: 2px solid var(--or-ring); outline-offset: 2px; border-radius: 6px; }
@@ -471,7 +474,7 @@ export const MODELS_CSS = `
   @media (prefers-reduced-motion: reduce) { .or-section-title svg, .or-track, .or-track::before { transition: none; } }
 `
 
-function Check3({ checked, onChange, label, count }) {
+export function Check3({ checked, onChange, label, count }) {
   return (
     <label className="or-check">
       <input type="checkbox" checked={checked} onChange={onChange} />
@@ -486,7 +489,7 @@ const sameFilters = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // The vault refuses the catalogue read: retrying can't help, so ask the owner
 // for that one read (or point to where they allow it themselves).
-function CatalogRefused({ ask, onAllow }) {
+function CatalogRefused({ ask, onAllow, onRetry }) {
   const pending = ask === 'pending'
   return (
     <div className="or-empty" role="status">
@@ -494,6 +497,7 @@ function CatalogRefused({ ask, onAllow }) {
         ? 'Allow the model list in the Möbius card. This list updates by itself.'
         : ask === 'denied' ? 'The request to read OpenRouter\'s model list was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Allow the model list” here.'
         : 'Möbius isn\'t letting this app read OpenRouter\'s model list yet. It\'s a read-only list; nothing is spent.'}</div>
+      <KeySpot name={VAULT_KEY} onAnswered={pending ? onAllow : onRetry} />
       <button type="button" className="or-btn is-strong" onClick={onAllow} disabled={pending}>
         {pending ? <Clock width={16} height={16} /> : <Key width={16} height={16} />}
         {pending ? 'Waiting for your OK…' : 'Allow the model list'}
@@ -504,7 +508,7 @@ function CatalogRefused({ ask, onAllow }) {
 }
 
 // A read that failed, where its content would be, with a way to try again.
-function Failed({ message, onRetry }) {
+export function Failed({ message, onRetry }) {
   return (
     <div className="or-empty" role="alert">
       <div className="or-note is-bad"><Warning width={16} height={16} aria-hidden="true" /> {message}</div>
@@ -513,29 +517,37 @@ function Failed({ message, onRetry }) {
   )
 }
 
+// A pop-up: centred on wide screens, a bottom sheet on phones. Back, Escape, the
+// close button and a tap outside all close it. `children` gets `close`. Mount it to open it.
+export function Sheet({ title, onClose, children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const dialog = ref.current, opener = document.activeElement
+    dialog.showModal()
+    let back = window.mobius?.nav?.open('or-sheet', { onBack: () => { back = null; dialog.close() } })
+    return () => { back?.close(); opener?.focus?.() }
+  }, [])
+  const close = () => ref.current.close()
+  return (
+    <dialog ref={ref} className="or-fsheet" aria-labelledby="or-fsheet-title" onClose={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) close() }}>
+      <div className="or-fsheet-head">
+        <h2 id="or-fsheet-title">{title}</h2>
+        <button type="button" className="or-icon-btn" onClick={close} aria-label={`Close ${title.toLowerCase()}`}><X width={18} height={18} /></button>
+      </div>
+      {children(close)}
+    </dialog>
+  )
+}
+
 // The filter pop-up. Filters apply as they change; the footer shows the result.
 function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers, shown }) {
-  const ref = useRef(null)
   const [showAllMakers, setShowAllMakers] = useState(false)
-  useEffect(() => {
-    const dialog = ref.current
-    if (!open || !dialog) return
-    const opener = document.activeElement
-    dialog.showModal()
-    // Back closes the pop-up, like Escape and a tap outside it.
-    let back = window.mobius?.nav?.open('or-filters', { onBack: () => { back = null; dialog.close() } })
-    return () => { back?.close(); opener?.focus?.() }
-  }, [open])
   if (!open) return null
   const countIn = (test) => pool.filter(test).length
   const shownMakers = showAllMakers ? makers : makers.slice(0, 12)
   return (
-    <dialog ref={ref} className="or-fsheet" aria-labelledby="or-fsheet-title" onClose={onClose}
-      onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
-      <div className="or-fsheet-head">
-        <h2 id="or-fsheet-title">Filters</h2>
-        <button type="button" className="or-icon-btn" onClick={() => ref.current.close()} aria-label="Close filters"><X width={18} height={18} /></button>
-      </div>
+    <Sheet title="Filters" onClose={onClose}>{(close) => <>
       <div className="or-fsheet-body">
         <div className="or-fgroup" role="group" aria-labelledby="or-f-in">
           <h3 className="or-fgroup-title" id="or-f-in">Reads</h3>
@@ -582,11 +594,11 @@ function FilterSheet({ open, onClose, filters, setFilters, toggle, pool, makers,
       </div>
       <div className="or-fsheet-foot">
         <button type="button" className="or-btn is-ghost" onClick={() => setFilters(NO_FILTERS)} disabled={sameFilters(filters, NO_FILTERS)}>Clear all</button>
-        <button type="button" className="or-btn" onClick={() => ref.current.close()}>
+        <button type="button" className="or-btn" onClick={close}>
           Show {shown} {shown === 1 ? 'model' : 'models'}
         </button>
       </div>
-    </dialog>
+    </>}</Sheet>
   )
 }
 
@@ -768,10 +780,10 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
 
       <section className="or-section" aria-labelledby="or-mine-h">
         <div className="or-section-head">
-          <button type="button" id="or-mine-h" className="or-section-title" aria-expanded={mineOpen} aria-controls="or-mine" onClick={() => setMineOpen((v) => !v)}>
+          <h2><button type="button" id="or-mine-h" className="or-section-title" aria-expanded={mineOpen} aria-controls="or-mine" onClick={() => setMineOpen((v) => !v)}>
             <ChevronDown width={14} height={14} aria-hidden="true" /> My models
             {models && <span className="or-tab-n">{tokenKey ? `${mine.length} of ${picked.length}` : canPick ? `${picked.length} of ${MAX_MODELS}` : picked.length}</span>}
-          </button>
+          </button></h2>
           {connected && canPick && mineOpen && picked.length > 1 && <SortMenu label="Sort my models" columns={columns} sort={mineOrder} onSort={setMineSort} unsorted="Picker order" />}
         </div>
         {mineOpen && (
@@ -787,10 +799,10 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
 
       <section className="or-section" aria-labelledby="or-all-h">
         <div className="or-section-head">
-          <button type="button" id="or-all-h" className="or-section-title" aria-expanded={moreOpen} aria-controls="or-all" onClick={() => setMoreOpen((v) => !v)}>
+          <h2><button type="button" id="or-all-h" className="or-section-title" aria-expanded={moreOpen} aria-controls="or-all" onClick={() => setMoreOpen((v) => !v)}>
             <ChevronDown width={14} height={14} aria-hidden="true" /> More on OpenRouter
             {connected && catalog.length > 0 && <span className="or-tab-n">{narrowed ? `${others.length} of ${otherTotal}` : otherTotal}</span>}
-          </button>
+          </button></h2>
           {connected && moreOpen && (
             <SortMenu label="Sort models" columns={columns} sort={order} onSort={setSort} />
           )}
@@ -809,7 +821,7 @@ export function ModelsPage({ catalog, models, defaultModel, connected, canPick, 
                 <button type="button" className="or-btn is-strong" onClick={onConnect}>Go to connection</button>
               </div>
             ) : catalogState === 'refused' ? (
-              <CatalogRefused ask={catalogAsk} onAllow={onAllowCatalog} />
+              <CatalogRefused ask={catalogAsk} onAllow={onAllowCatalog} onRetry={onRetryCatalog} />
             ) : catalogState === 'error' ? (
               <Failed message={`Couldn't load OpenRouter's models. ${catalogError}`} onRetry={onRetryCatalog} />
             ) : catalogState !== 'ok' ? (
