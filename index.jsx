@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRotateCw, ArrowUpRight, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowRotateCw, ArrowUpRight, Brain, Clock, Cube, Home, Key, TrophyTop, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
 import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, useRetention, useStats } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import { ACTIVITY_REQUEST, Dashboard, DASHBOARD_CSS } from './Dashboard.jsx'
@@ -332,13 +332,24 @@ export default function App({ appId, token }) {
     } catch (e) { setModelsError(e.message) }
   }, [providerId, token])
 
+  // Asks OpenRouter through the vault, which adds the key. Null when the vault says
+  // this app may not. It marks its other failures the same way (OpenRouter can't
+  // be reached, a locked key): those throw its reason, like any failed request.
+  const askOpenRouter = async (path, options) => {
+    const res = await fetch(`/api/keys/use/${KEY}/${HOST}${path}`, { headers: auth, ...options })
+    if (!res.headers.get('X-Vault-Denied')) return res
+    if (res.status === 403 || res.status === 404) return null
+    const { reason } = await res.json().catch(() => ({}))
+    throw new Error(reason?.replace(/\.$/, '') || `Möbius answered ${res.status}`)
+  }
+
   // Borrowing the key for OpenRouter's own key details is the connection
   // check: the vault refuses until the owner allows the key, and OpenRouter
   // answers 401 for a key it does not accept.
   const checkKey = useCallback(async () => {
     try {
-      const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/key`, { headers: auth })
-      if (res.headers.get('X-Vault-Denied')) { setKeyState('none'); setAccount(null); return false }
+      const res = await askOpenRouter('/api/v1/key')
+      if (!res) { setKeyState('none'); setAccount(null); return false }
       if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
       if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
       setAccount((await res.json()).data || null); setCheckedAt(Date.now())
@@ -352,8 +363,8 @@ export default function App({ appId, token }) {
 
   // OpenRouter's catalogue, or null when the vault refuses the read.
   const readCatalog = async (signal) => {
-    const res = await fetch(`/api/keys/use/${KEY}/${HOST}/api/v1/models`, { headers: auth, signal })
-    if (res.headers.get('X-Vault-Denied')) return null
+    const res = await askOpenRouter('/api/v1/models', { signal })
+    if (!res) return null
     if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
     return (await res.json()).data || []
   }
@@ -591,10 +602,25 @@ export default function App({ appId, token }) {
     setBusy(false)
   }
 
+  // Möbius's own sheet over the app: which of these models its picker shows and
+  // which one runs background tasks. An older Möbius has these in Settings instead.
+  const hasControls = typeof window.mobius?.modelControls?.open === 'function'
+  // A key that couldn't be checked, or that OpenRouter rejected, is still allowed
+  // in Möbius, so background work may still be going to it: keep the way to move it.
+  const showControls = hasControls && (connected || keyState === 'failed' || keyState === 'rejected')
+  // Settles when the sheet closes; until then another press would only be refused.
+  const controlsOpen = useRef(false)
+  const openControls = async () => {
+    if (controlsOpen.current) return
+    controlsOpen.current = true
+    setError('')
+    try { await window.mobius.modelControls.open() } catch (e) { setError(e.message) } finally { controlsOpen.current = false }
+  }
+
   let dot = '', title, sub
   if (checking) dot = ''   // the card is a placeholder until the answer is in
   else if (keyState === 'failed') { dot = 'is-bad'; title = 'Couldn\'t check your connection'; sub = `${keyError}. Your key may be fine: check again in a moment.` }
-  else if (connected) { dot = 'is-on'; title = 'Connected'; sub = 'Pick an OpenRouter model from the model picker in any chat, or for helpers and background work in Settings.' }
+  else if (connected) { dot = 'is-on'; title = 'Connected'; sub = `Pick an OpenRouter model from the model picker in any chat, or for ${hasControls ? 'background work in Model settings' : 'helpers and background work in Settings'}.` }
   else if (request === 'pending') { dot = 'is-wait'; title = 'Waiting for your key'; sub = 'Paste your OpenRouter key in the Möbius card and allow it. This screen updates by itself.' }
   else if (keyState === 'rejected') { dot = 'is-bad'; title = 'OpenRouter rejected the key'; sub = 'The key may be deleted or disabled. Make a new one and replace it in Settings › Keys › openrouter.' }
   else if (request === 'granted') { dot = 'is-wait'; title = 'Key allowed — checking it'; sub = 'If this stays, press Check again.' }
@@ -703,6 +729,9 @@ export default function App({ appId, token }) {
                       {request === 'pending' ? <Clock width={16} height={16} /> : <Key width={16} height={16} />}
                       {request === 'pending' ? 'Waiting for the key…' : request === 'granted' ? 'Check again' : 'Connect OpenRouter'}
                     </button>
+                  )}
+                  {showControls && (
+                    <button className="or-btn" onClick={openControls} aria-haspopup="dialog"><Brain width={16} height={16} /> Model settings</button>
                   )}
                   <a className="or-btn is-ghost" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">
                     Add credits on OpenRouter <ArrowUpRight width={14} height={14} aria-hidden="true" /><span className="or-sr">(opens in a new tab)</span>

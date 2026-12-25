@@ -52,7 +52,7 @@ const settled = (step) => act(async () => { step?.(); await new Promise((done) =
 // answer arrives.
 function startMobius(t, saved) {
   let file = saved, version = 1, asks = 0
-  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null }, activity: null, activityAsk: 'pending', zdr: null, providers: {}, policies: {}, prices: {}, endpoints: {}, created: {}, policyReads: [] }, writes = []
+  const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null }, keyAnswer: null, activity: null, activityAsk: 'pending', zdr: null, providers: {}, policies: {}, prices: {}, endpoints: {}, created: {}, policyReads: [] }, writes = []
   const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, canonical_slug: id, name: NAMES[id], created: openrouter.created[id] ?? 9 - i, pricing: openrouter.prices[id], endpoints: openrouter.endpoints[id], context_length: 1_000_000,
     supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: openrouter.levels }, architecture: { output_modalities: ['text'] } })) })
   const store = (init) => {
@@ -80,7 +80,7 @@ function startMobius(t, saved) {
       return names ? json({ data: { endpoints: names.map((row) => typeof row === 'string' ? { provider_name: row } : row) } }) : json({}, 404)
     }
     if (url === '/api/models') return json({ providers: { 'app-1': file.models }, defaults: { 'app-1': file.default_model } })
-    if (url.endsWith('/api/v1/key')) return await held('key') || json({ data: openrouter.key })
+    if (url.endsWith('/api/v1/key')) return await held('key') || openrouter.keyAnswer?.() || json({ data: openrouter.key })
     if (url.endsWith('/api/v1/models')) {
       // Ignores the cancel signal, like an answer that was already on its way.
       openrouter.reads++
@@ -502,4 +502,75 @@ test('a release date reads as days, then months, then the date', async (t) => {
   assert.equal(await shown(2026, 10, 24), '1 m ago')
   assert.equal(await shown(2025, 11, 25), '11 m ago')
   assert.match(await shown(2025, 11, 24), /2025/)
+})
+
+test('Home opens Möbius\'s model controls where Möbius has them, and points to Settings where it does not', async (t) => {
+  const label = 'Model settings'
+  const older = await startMobius(t, pickOf(BASIC)).open('A')
+  assert.doesNotMatch(older.text(), new RegExp(label))
+  assert.match(older.text(), /or for helpers and background work in Settings\./)
+
+  let opened = 0, open = async () => { opened++; return true }
+  window.mobius = { modelControls: { open: () => open() } }
+  t.after(() => { delete window.mobius })
+  const newer = await startMobius(t, pickOf(BASIC)).open('B')
+  assert.match(newer.text(), /or for background work in Model settings\./)
+  await newer.press(label)
+  assert.equal(opened, 1)
+
+  open = async () => { throw new Error('Open this app in Möbius to manage its models.') }
+  await newer.press(label)
+  assert.match(newer.text(), /Open this app in Möbius to manage its models\./)
+})
+
+test('Model settings stays when the key check fails or OpenRouter rejects the key, not without a key', async (t) => {
+  window.mobius = { modelControls: { open: async () => true } }
+  t.after(() => { delete window.mobius })
+  // The vault marks all its own answers the same way, whatever went wrong.
+  const vault = (status, reason) => json({ error: 'denied', reason }, status, { 'X-Vault-Denied': '1' })
+  const answers = [
+    ['failed', () => json({}, 503), /Couldn't check your connection/, true],
+    ['unreachable', () => vault(502, 'openrouter.ai could not be resolved'), /Couldn't check your connection.*openrouter\.ai could not be resolved\. Your key/, true],
+    ['locked', () => vault(423, 'openrouter is locked. The owner unlocks it in Settings › Keys.'), /Couldn't check your connection.*Settings › Keys\. Your key/, true],
+    ['rejected', () => json({}, 401), /OpenRouter rejected the key/, true],
+    ['not allowed', () => vault(403, 'not allowed'), /Not connected/, false],
+    ['no key', () => vault(404, 'no such key'), /Not connected/, false],
+  ]
+  for (const [who, answer, status, shown] of answers) {
+    const { openrouter, open } = startMobius(t, pickOf(BASIC))
+    openrouter.keyAnswer = answer
+    const home = await open(who)
+    assert.match(home.text(), status)
+    assert.equal(home.text().includes('Model settings'), shown, who)
+  }
+})
+
+test('Pressing Model settings again while its sheet is open does nothing, and it opens again once closed', async (t) => {
+  // Like Möbius, refuses a second request while one sheet is open.
+  let opened = 0, close = null
+  window.mobius = { modelControls: { open: () => {
+    opened++
+    if (close) return Promise.reject(new Error('The model controls are already open.'))
+    return new Promise((resolve) => { close = () => { close = null; resolve(true) } })
+  } } }
+  t.after(() => { delete window.mobius })
+  const home = await startMobius(t, pickOf(BASIC)).open('A')
+  await home.press('Model settings')
+  await home.press('Model settings')
+  assert.equal(opened, 1)
+  assert.doesNotMatch(home.text(), /already open/)
+  await settled(() => close())
+  await home.press('Model settings')
+  assert.equal(opened, 2)
+  await settled(() => close())
+})
+
+test('A model list Möbius couldn\'t fetch is shown as a failure to retry, not as one to allow', async (t) => {
+  const { hold, open } = startMobius(t, pickOf(BASIC))
+  const read = hold('A', 'catalogue')
+  const a = await open('A')
+  await read.release(json({ error: 'upstream', reason: 'openrouter.ai could not be resolved' }, 502, { 'X-Vault-Denied': '1' }))
+  assert.doesNotMatch(a.text(), /isn't letting this app read/)
+  await a.press('Models')
+  assert.match(a.text(), /Couldn't load OpenRouter's models\. openrouter\.ai could not be resolved/)
 })

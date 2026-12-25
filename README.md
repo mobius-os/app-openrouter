@@ -36,15 +36,21 @@ directly; Möbius records no cost for these models.
 
 A side menu (a segmented bar on narrow windows) has three pages:
 
-- **Home**: the connection, and a progress bar of the key's spending against its
-  limit (just the amount spent when the key has no limit), with when it was last
-  read and a **Refresh** beside it, as in Möbius Settings. Below it, **Activity**
-  (`Dashboard.jsx`) shows spend, requests, tokens, cache hit rate and average
-  price for the last 7 or 30 days against the period before, tokens per day by
-  model, and the top models, keys and apps. OpenRouter's Analytics API
-  (`POST /api/v1/analytics/query`) takes only a management key, so this part
-  asks for a second vault key, `openrouter-activity`, that the app may send to
-  that one address; a read-only management key is enough.
+- **Home**: the connection, and a progress bar of the key's spending against
+  its limit (just the amount spent when the key has no limit), with when it was
+  last read and a **Refresh** beside it, as in Möbius Settings. **Model
+  settings** opens Möbius's own controls over the app
+  (`window.mobius.modelControls`): which of your models the picker shows, and
+  which one runs background tasks. The button stays when the key check fails or
+  OpenRouter rejects the key, so background work can still be moved elsewhere.
+  A Möbius without these controls keeps them in Settings, and the button stays
+  hidden. Below, **Activity** (`Dashboard.jsx`) shows spend, requests, tokens,
+  cache hit rate and average price for the last 7 or 30 days against the period
+  before, tokens per day by model, and the top models, keys and apps.
+  OpenRouter's Analytics API (`POST /api/v1/analytics/query`) takes only a
+  management key, so this part asks for a second vault key,
+  `openrouter-activity`, that the app may send to that one address; a read-only
+  management key is enough.
 - **Models** (`Models.jsx`): works like openrouter.ai/models. One search box
   over name, maker and id covers **My models** (what the picker offers,
   Möbius's fallback first) and **More on OpenRouter** (the rest of the tool-capable
