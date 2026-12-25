@@ -47,10 +47,14 @@ const LISTS = [
 ]
 const sameSet = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort())
 
+// A model's lasting id (`also`), as OpenRouter's rules name it. The list gives a version like
+// `:free` its base model's one, but a rule keeps the ending.
+const lasting = ({ id, canonical_slug: slug }) => [(slug || id).split(':')[0], ...id.split(':').slice(1)].join(':')
+
 // OpenRouter's whole model or provider list. The one read with Möbius's key leaves out
 // what the rules already block, so it can't be used to change them.
 const readChoices = {
-  models: async (token) => (await readPublic('v1/models', token)).map((m) => ({ id: m.id, also: m.canonical_slug, name: m.name || m.id })),
+  models: async (token) => (await readPublic('v1/models', token)).map((m) => ({ id: m.id, also: lasting(m), name: m.name || m.id })),
   providers: async (token) => (await readPublic('v1/providers', token)).map((p) => ({ id: p.slug, name: p.name })),
 }
 function useChoices(token, kind, needed) {

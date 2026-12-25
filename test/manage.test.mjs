@@ -12,8 +12,11 @@ const keyRow = (hash, over = {}) => ({ hash, name: hash, label: `sk-${hash}`, di
   created_at: '2026-01-01T00:00:00Z', last_used_at: null, expires_at: null, workspace_id: 'ws-1', ...over })
 const MINE = keyRow('mobius', { limit: 20, limit_remaining: 5, limit_reset: 'weekly', usage: 60 })
 
-// An account with one workspace. `sent` records every change asked for.
+// An account with one workspace. `sent` records every change asked for. A model list is
+// answered with lasting ids, whichever id was sent, and a version keeps its ending.
 function account(openrouter, { keys = [MINE, keyRow('laptop')], rules = {}, budgets = [] } = {}) {
+  const lasting = (id) => { const m = openrouter.publicModels?.find((x) => x.id === id); return m ? m.canonical_slug + (id.match(/:.*/)?.[0] || '') : id }
+  const stored = (body) => Object.fromEntries(Object.entries(body).map(([field, value]) => [field, /_models$/.test(field) && value ? value.map(lasting) : value]))
   const or = { keys, rules, budgets, sent: [], refuse: null, scope: null }
   openrouter.key = { label: MINE.label, workspace_id: 'ws-1', usage: 60, limit: 20, limit_remaining: 5, limit_reset: 'weekly',
     budgets: [{ scope: 'workspace', reset_interval: 'monthly', limit_usd: 50, spend_usd: 12, remaining_usd: 38 }] }
@@ -29,7 +32,7 @@ function account(openrouter, { keys = [MINE, keyRow('laptop')], rules = {}, budg
     if (path.startsWith('/workspaces?')) return or.scope?.() || json({ data: [{ id: 'ws-1' }], total_count: 1 })
     if (kind === 'workspaces' && interval === undefined && !path.endsWith('/budgets')) return json({ data: { id: 'ws-1', name: or.name || 'Default', default_guardrail_id: 'g-1' } })
     if (kind === 'workspaces') return method === 'GET' ? json({ data: or.budgets }) : json({ data: {} })
-    if (kind === 'guardrails') { if (method === 'PATCH') Object.assign(or.rules, body); return json({ data: { ...or.rules } }) }
+    if (kind === 'guardrails') { if (method === 'PATCH') Object.assign(or.rules, stored(body)); return json({ data: { ...or.rules } }) }
   }
   return or
 }
@@ -192,7 +195,9 @@ test('keeping nothing covers every model group and leaves out abuse retention', 
   for (const group of ['google', 'openai', 'other']) assert.equal(body[`allow_safety_retention_${group}`], false)
 })
 
-const models = [{ id: OPUS, canonical_slug: `${OPUS}-2026`, name: 'Claude Opus 5.6' }, { id: GEMINI, canonical_slug: GEMINI, name: 'Gemini Helium' }]
+const models = [{ id: OPUS, canonical_slug: `${OPUS}-2026`, name: 'Claude Opus 5.6' }, { id: GEMINI, canonical_slug: `${GEMINI}-2026`, name: 'Gemini Helium' },
+  { id: `${OPUS}:batch`, canonical_slug: `${OPUS}-2026`, name: 'Claude Opus 5.6 (batch)' }]
+const ticked = (view) => [...view.box.querySelectorAll('dialog .or-check')].filter((el) => el.querySelector('input').checked).map((el) => el.querySelector('small').textContent)
 
 test('a model rule warns when it stops a model Möbius uses, by either of its ids', async (t) => {
   const { openrouter, or, a } = await start(t, null, { rules: { ignored_models: [`${OPUS}-2026`] } })
@@ -205,6 +210,20 @@ test('a model rule warns when it stops a model Möbius uses, by either of its id
   assert.match(a.text(), /won't be able to use Gemini Helium/)
   await a.press('Save (1)')
   assert.deepEqual(or.sent[0].body, { ignored_models: [GEMINI] })
+})
+
+test('a rule for one version of a model leaves its other versions alone', async (t) => {
+  const { openrouter, or, a } = await start(t, null, { rules: { ignored_models: [`${OPUS}-2026:batch`] } })
+  openrouter.publicModels = models
+  await a.press('Rules')
+  assert.match(a.text(), /Blocked modelsClaude Opus 5\.6 \(batch\)/)
+  assert.doesNotMatch(a.text(), /Möbius chats can't use/)
+  await a.press('Blocked models')
+  assert.deepEqual(ticked(a), [`${OPUS}:batch`])
+  await tick(a, 'Claude Opus 5.6anthropic')   // the base model's row
+  assert.deepEqual(ticked(a), [`${OPUS}:batch`, OPUS])
+  await tick(a, 'Claude Opus 5.6 (batch)')
+  assert.deepEqual(ticked(a), [OPUS])
 })
 
 test('a list changed somewhere else meanwhile is not overwritten', async (t) => {
