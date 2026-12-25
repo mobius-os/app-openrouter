@@ -27,7 +27,7 @@
   "store": {
     "category": "developer",
     "tagline": "Use OpenRouter's models with one key.",
-    "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
+    "description": "Connect one OpenRouter key and its models join your Möbius model picker. Compare them by price, speed, uptime and what their providers do with your prompts, and check OpenRouter's own usage rankings. See how much of your key's limit you've used, and add a read-only management key for your spending, requests and tokens over time. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 09:07 UTC. Licensed under CC BY 4.0.",
     "keywords": [
       "openrouter",
       "models",
@@ -42,24 +42,29 @@
     ],
     "screenshots": [
       {
+        "src": "static/store/openrouter-models-screen.webp",
+        "alt": "OpenRouter Models page: tables of the three models in the Möbius picker and of more to add, with prices, speed, uptime, context, release date and a coloured shield for how prompts are handled",
+        "label": "Compare prices, speed, uptime and privacy, then pick your models."
+      },
+      {
+        "src": "static/store/openrouter-home-screen.webp",
+        "alt": "OpenRouter Home page with sample data: $18.50 of a $50.00 weekly limit spent, and 30 days of activity with spend, requests, tokens, cache hit rate and a chart of tokens per day by model",
+        "label": "See what you've spent and which models you use."
+      },
+      {
+        "src": "static/store/openrouter-model-screen.webp",
+        "alt": "Claude Opus 5.6's page in the OpenRouter app: prices per million tokens, speed, uptime, context, reasoning levels, and a privacy line saying prompts may be kept but not used for training",
+        "label": "Open a model for its prices, limits and privacy."
+      },
+      {
         "src": "static/store/openrouter-picker-screen.webp",
         "alt": "Möbius chat menu with OpenRouter's Claude Opus 5.6 chosen as the chat's model and its five effort levels, set to Medium, above more OpenRouter models",
         "label": "Pick an OpenRouter model and its effort level for any chat."
       },
       {
-        "src": "static/store/openrouter-models-screen.webp",
-        "alt": "OpenRouter Models page with the three models in the Möbius picker, buttons to add, remove or make one the default, and each model's context, prices and input types",
-        "label": "Choose which models are in your picker, with live prices."
-      },
-      {
         "src": "static/store/openrouter-rankings-screen.webp",
-        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
+        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 09:07 UTC. Licensed under CC BY 4.0.",
         "label": "Check which models people use most this week."
-      },
-      {
-        "src": "static/store/openrouter-home-screen.webp",
-        "alt": "OpenRouter Home page, connected, with a progress bar of sample spending: $18.50 spent this week and $31.50 left of a $50.00 weekly limit",
-        "label": "See how much of your key's limit you've used."
       }
     ]
   }
