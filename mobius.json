@@ -1,7 +1,7 @@
 {
   "id": "openrouter",
   "name": "OpenRouter",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
   "author": "mobius-os",
   "license": "MIT",
@@ -27,7 +27,7 @@
   "store": {
     "category": "developer",
     "tagline": "Use OpenRouter's models with one key.",
-    "description": "Connect one OpenRouter key and its models join your Möbius model picker. Compare them by price, speed, uptime and what their providers do with your prompts, and check OpenRouter's own usage rankings. See how much of your key's limit you've used, and add a read-only management key for your spending, requests and tokens over time. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 09:07 UTC. Licensed under CC BY 4.0.",
+    "description": "Connect one OpenRouter key and its models join your Möbius model picker. Compare them by price, speed, uptime and what their providers do with your prompts, and check OpenRouter's own usage rankings. Set spending limits and privacy rules, and choose which models and providers your chats may use. Follow your credits, spending, requests and tokens over time. Rules and activity each use an OpenRouter management key of their own, which you add only if you want them. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 13:57 UTC. Licensed under CC BY 4.0.",
     "keywords": [
       "openrouter",
       "models",
@@ -47,14 +47,14 @@
         "label": "Compare prices, speed, uptime and privacy, then pick your models."
       },
       {
-        "src": "static/store/openrouter-home-screen.webp",
-        "alt": "OpenRouter Home page with sample data: $18.50 of a $50.00 weekly limit spent, and 30 days of activity with spend, requests, tokens, cache hit rate and a chart of tokens per day by model",
-        "label": "See what you've spent and which models you use."
+        "src": "static/store/openrouter-activity-screen.webp",
+        "alt": "OpenRouter Activity page with sample data: 30 days of spend, requests, tokens and cache hit rate, a chart of tokens per day by model, and the top keys and apps",
+        "label": "See what you spend, and on which models."
       },
       {
-        "src": "static/store/openrouter-model-screen.webp",
-        "alt": "Claude Opus 5.6's page in the OpenRouter app: prices per million tokens, speed, uptime, context, reasoning levels, and a privacy line saying prompts may be kept but not used for training",
-        "label": "Open a model for its prices, limits and privacy."
+        "src": "static/store/openrouter-rules-screen.webp",
+        "alt": "OpenRouter Rules page with sample data: workspace limits of $60.00 a week and $200.00 a month, and switches that block training on prompts, free models that publish prompts and providers that keep prompts",
+        "label": "Set spending limits and privacy rules."
       },
       {
         "src": "static/store/openrouter-picker-screen.webp",
@@ -63,7 +63,7 @@
       },
       {
         "src": "static/store/openrouter-rankings-screen.webp",
-        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 09:07 UTC. Licensed under CC BY 4.0.",
+        "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 13:57 UTC. Licensed under CC BY 4.0.",
         "label": "Check which models people use most this week."
       }
     ]
