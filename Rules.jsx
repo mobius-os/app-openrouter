@@ -92,6 +92,7 @@ const SHOWN = 60
 
 function ListSheet({ list, rules, choices, models, busy, error, onSave, onClose }) {
   const saved = rules[list.field] || []
+  const [opened] = useState(saved)   // what the ticks started from, whatever is read since
   const [picked, setPicked] = useState(saved)
   const [query, setQuery] = useState('')
   const has = (choice) => picked.some((entry) => matches(entry, choice))
@@ -126,7 +127,7 @@ function ListSheet({ list, rules, choices, models, busy, error, onSave, onClose 
           {stops.length > 0 && <div className="or-note is-warn is-start"><Warning width={16} height={16} /> <span>Möbius chats won't be able to use {brief(stops)}.</span></div>}
           {error && <div className="or-note is-bad is-start" role="alert"><Warning width={16} height={16} /> {error}.</div>}
           <button type="button" className="or-btn is-ghost" onClick={() => setPicked([])} disabled={busy || !picked.length}>Clear</button>
-          <button type="button" className="or-btn is-strong" onClick={() => onSave(picked)} disabled={busy || choices.loading || Boolean(choices.error) || sameList(picked, saved, choices.rows)}>
+          <button type="button" className="or-btn is-strong" onClick={() => onSave(picked, opened)} disabled={busy || choices.loading || Boolean(choices.error) || sameList(picked, saved, choices.rows)}>
             {busy ? 'Saving…' : `Save${picked.length ? ` (${picked.length})` : ''}`}
           </button>
         </div>
@@ -238,11 +239,12 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
     if (!took(next)) throw new Error('OpenRouter didn\'t apply this change')
   }
   const togglePrivacy = (x) => run(x.id, () => saveRules(x.fields(!x.on(values)), (next) => x.on(next) !== x.on(values)))
-  // OpenRouter replaces a whole list, so one changed elsewhere meanwhile is shown, not overwritten.
-  const saveList = (picked) => run(open, async () => {
+  // OpenRouter replaces a whole list, so one changed elsewhere since the pop-up opened is
+  // shown, not overwritten, however often Save is pressed.
+  const saveList = (picked, opened) => run(open, async () => {
     const same = (a, b) => sameList(a, b, choicesOf(list).rows)
     const now = await readGuardrail(token, rules.id).catch((e) => { if (e.status === 404) return {}; throw e })
-    if (!same(now[open], values[open])) {
+    if (!same(now[open], opened)) {
       showRules(now)
       throw new Error('This list was changed somewhere else. Close this and open it again to see the new one')
     }

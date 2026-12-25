@@ -321,9 +321,19 @@ test('a list changed somewhere else meanwhile is not overwritten', async (t) => 
   await a.press('Blocked models')
   await tick(a, 'Gemini Helium')
   or.rules.ignored_models = [OPUS]
-  await a.press('Save (1)')
-  assert.match(alert(a), /changed somewhere else/)
-  assert.deepEqual(or.sent, [])
+  for (const time of ['first', 'second']) {
+    await a.press('Save (1)')
+    assert.match(alert(a), /changed somewhere else/, time)
+    assert.deepEqual(or.sent, [], time)
+  }
+  // Opened again, it starts from the new list and adds to it.
+  await a.press('Close blocked models')
+  await a.press('Blocked models')
+  assert.deepEqual(ticked(a), [OPUS])
+  await tick(a, 'Gemini Helium')
+  await a.press('Save (2)')
+  assert.deepEqual(or.sent[0].body, { ignored_models: [OPUS, GEMINI] })
+  assert.equal(a.box.querySelector('dialog'), null)
 })
 
 test('a key for one workspace is told apart, and its spending limits are view-only', async (t) => {
