@@ -49,6 +49,12 @@ const versionOf = (res) => (res.headers.get('ETag') || '').replace(/^W\//, '')
 const indexById = (rows) => Object.fromEntries(rows.map((m) => [m.id, m]))
 const parsePick = (text) => { try { return JSON.parse(text) } catch { return {} } }
 
+const REFUSED = 'Möbius didn\'t accept the new list, most likely because another provider already offers one of its models'
+// The saved pick itself can't be used, so every edit of it would fail the same way.
+class UnusablePick extends Error {
+  constructor(problem, pick) { super(`${problem}. Start over replaces it with the models in your picker now`); this.pick = pick }
+}
+
 // Changes the saved pick on the server, or throws. Nothing waits to sync later.
 // `change` gets the pick (null when none is saved) and returns the new one, or
 // null to leave it; it runs again on the newer pick when another window saved
@@ -301,6 +307,8 @@ export default function App({ appId, token }) {
   const [account, setAccount] = useState(null)
   const [checkedAt, setCheckedAt] = useState(0)
   const [error, setError] = useState('')
+  // The failed edit that found the saved pick unusable: its message, while shown, offers to start over.
+  const [unusable, setUnusable] = useState(null)   // { error, pick }
   const pollRef = useRef(null)
   const [catalog, setCatalog] = useState([])        // OpenRouter's live catalogue
   // refused: the vault won't let this app read the catalogue (a missing
@@ -398,11 +406,20 @@ export default function App({ appId, token }) {
       setError((shown) => auto && !shown.startsWith(failed) ? shown : '')
       try {
         await settle()   // an earlier save whose undo failed: never build on it
-        unsettled.current = await updatePick(appId, auth, change)
+        const save = unsettled.current = await updatePick(appId, auth, change)
         const problem = await settle()
-        if (problem) throw new Error(`${problem}, so the change was undone`)
+        if (problem) {
+          // Was it only this change, or is the list it came from refused too?
+          const saved = problem === REFUSED && parsePick(await new Response(save.before).text())
+          if (saved && await showPick(saved) === REFUSED) {
+            throw new UnusablePick('Möbius can\'t use your saved list, most likely because another provider offers one of its models', saved)
+          }
+          throw new Error(`${problem}, so the change was undone`)
+        }
       } catch (e) {
-        setError(`${failed}: ${e.message}.`)
+        const message = `${failed}: ${e.message}.`
+        setError(message)
+        setUnusable(e instanceof UnusablePick ? { error: message, pick: e.pick } : null)
         await loadModels()
         setSaving(false)
         return false
@@ -431,7 +448,7 @@ export default function App({ appId, token }) {
           setModels(rows); setDefaultModel(offered)
           return ''
         }
-        problem = 'Möbius didn\'t accept the new list, most likely because another provider already offers one of its models'
+        problem = REFUSED
       } catch { /* not confirmed */ }
     }
     return problem
@@ -468,7 +485,7 @@ export default function App({ appId, token }) {
   // model (`default_model`): it stays the same until removed, then the first
   // model takes over. The app has no control for it.
   const editPick = (edit) => changePick((pick) => {
-    if (pick && !pick.models?.length) throw new Error('your saved list is damaged, so nothing was changed. Ask Möbius in a chat to repair it')
+    if (pick && !pick.models?.length) throw new UnusablePick('your saved list is damaged', pick)
     const base = pick || manifest.model_provider
     const rows = edit(base), kept = base.default_model
     if (rows.length > MAX_MODELS) throw new Error(`your picker is full (${MAX_MODELS} models)`)
@@ -480,6 +497,14 @@ export default function App({ appId, token }) {
   })
   const addModel = (m) => m && editPick((base) => base.models.some((row) => row.id === m.id) ? base.models : [...base.models, entryFromCatalog(m)])
   const removeModel = (id) => editPick((base) => base.models.filter((row) => row.id !== id))
+  // Replaces an unusable pick with the manifest's own list, which Möbius is
+  // offering meanwhile and never refuses for a clash. Only that pick: one saved
+  // since by another window may be fine.
+  const startOver = () => changePick((pick) => {
+    if (JSON.stringify(pick) !== JSON.stringify(unusable.pick)) throw new Error('your saved list has changed since, so it was kept')
+    const { models, default_model } = manifest.model_provider
+    return { models, default_model }
+  })
   // A fresh install's first pick, or null until a catalogue read has given
   // enough models for it.
   const newest = catalogState === 'ok' ? newestModels(catalog) : null
@@ -621,6 +646,9 @@ export default function App({ appId, token }) {
   // failed change is shown over them, wherever the button was.
   const toast = page === 'home' ? '' : error || notice
   const counts = { models: models?.length ? models.length : null }
+  const startOverButton = error && error === unusable?.error && (
+    <button type="button" className="or-btn" onClick={startOver} disabled={saving}>Start over</button>
+  )
 
   return (
     <div className="or-root">
@@ -710,6 +738,7 @@ export default function App({ appId, token }) {
                 )}
 
                 <div className="or-actions">
+                  {startOverButton}
                   {keyState === 'failed' && (
                     <button className="or-btn is-strong" onClick={checkAgain} disabled={busy}><ArrowRotateCw width={16} height={16} /> Check again</button>
                   )}
@@ -739,6 +768,7 @@ export default function App({ appId, token }) {
           {toast && (
             <div className="or-toast" role={error ? 'alert' : 'status'}>
               <div className={`or-note${error ? ' is-bad' : ''}`}><Warning width={16} height={16} aria-hidden="true" /> <span>{toast}</span></div>
+              {startOverButton}
               <button type="button" className="or-search-clear" onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X width={16} height={16} /></button>
             </div>
           )}

@@ -36,6 +36,7 @@ const OPUS = 'anthropic/claude-opus-5.6', GEMINI = 'google/gemini-helium', DEEPS
 const BASIC = ['low', 'medium', 'high'], OLD = [...BASIC, 'xhigh'], NEW = [...OLD, 'max']
 const NAMES = { [OPUS]: 'Claude Opus 5.6', [GEMINI]: 'Gemini Helium', [DEEPSEEK]: 'DeepSeek V4.1' }
 const pickOf = (levels, ids = [OPUS]) => ({ models: ids.map((id) => ({ id, label: NAMES[id], effort_levels: levels })), default_model: ids[0] })
+const DECLARED = JSON.parse(await readFile(root + 'mobius.json', 'utf8')).model_provider
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
 // How wide the page is: narrow unless a test says otherwise.
 let pageWidth = 400
@@ -50,15 +51,21 @@ const settled = (step) => act(async () => { step?.(); await new Promise((done) =
 // `openrouter.levels` is what OpenRouter lists for every model right now: a
 // catalogue read is answered from the moment it was made, however late the
 // answer arrives.
+//
+// `mobius.taken` holds model ids another provider offers. Like the real one,
+// Möbius then sets a saved list with one of them aside, as it does a damaged
+// file, and offers the manifest's list; ids the manifest declares never clash.
 function startMobius(t, saved) {
   let file = saved, version = 1, asks = 0
+  const mobius = { taken: [], keyAsk: 'granted', sitesAsk: 'granted' }
+  const offered = () => file?.models?.length && !file.models.some((row) => mobius.taken.includes(row.id) && !DECLARED.models.some((own) => own.id === row.id)) ? file : DECLARED
   const holds = [], openrouter = { levels: BASIC, reads: 0, key: { usage: 0, limit: null }, keyAnswer: null, activity: null, activityAsk: 'pending', zdr: null, providers: {}, policies: {}, prices: {}, endpoints: {}, created: {}, policyReads: [] }, writes = []
   const catalogue = () => json({ data: Object.keys(NAMES).map((id, i) => ({ id, canonical_slug: id, name: NAMES[id], created: openrouter.created[id] ?? 9 - i, pricing: openrouter.prices[id], endpoints: openrouter.endpoints[id], context_length: 1_000_000,
     supported_parameters: ['tools', 'reasoning'], reasoning: { supported_efforts: openrouter.levels }, architecture: { output_modalities: ['text'] } })) })
-  const store = (init) => {
-    if (init.method !== 'PUT') return json(file, 200, { ETag: `"${version}"` })
+  const store = async (init) => {
+    if (init.method !== 'PUT') return typeof file === 'string' ? new Response(file, { headers: { ETag: `"${version}"` } }) : json(file, 200, { ETag: `"${version}"` })
     if (init.headers['If-Match'] !== `"${version}"`) return json({}, 412)
-    file = JSON.parse(init.body); version++
+    file = JSON.parse(await new Response(init.body).text()); version++
     writes.push(levels())
     return new Response(null, { status: 204, headers: { ETag: `"${version}"` } })
   }
@@ -79,7 +86,7 @@ function startMobius(t, saved) {
       const names = openrouter.providers[path.replace(/^v1\/models\/|\/endpoints$/g, '')]
       return names ? json({ data: { endpoints: names.map((row) => typeof row === 'string' ? { provider_name: row } : row) } }) : json({}, 404)
     }
-    if (url === '/api/models') return json({ providers: { 'app-1': file.models }, defaults: { 'app-1': file.default_model } })
+    if (url === '/api/models') return json({ providers: { 'app-1': offered().models }, defaults: { 'app-1': offered().default_model } })
     if (url.endsWith('/api/v1/key')) return await held('key') || openrouter.keyAnswer?.() || json({ data: openrouter.key })
     if (url.endsWith('/api/v1/models')) {
       // Ignores the cancel signal, like an answer that was already on its way.
@@ -98,7 +105,7 @@ function startMobius(t, saved) {
       return answer instanceof Response ? answer : json({ data: { data: answer, metadata: { truncated: false } } })
     }
     if (url === '/api/keys/requests' && JSON.parse(init.body).key === 'openrouter-activity') return json({ status: openrouter.activityAsk })
-    if (url === '/api/keys/requests') return json({ status: 'granted', sites_request: ++asks === 1 ? 'pending' : 'granted' })
+    if (url === '/api/keys/requests') return json({ status: mobius.keyAsk, sites_request: ++asks === 1 && mobius.sitesAsk === 'granted' ? 'pending' : mobius.sitesAsk })
     throw new Error(`unexpected request: ${url}`)
   })
   // Holds back window `who`'s next request of a kind until it is released, with
@@ -113,12 +120,13 @@ function startMobius(t, saved) {
     const view = createRoot(box)
     t.after(async () => { await act(() => view.unmount()); box.remove() })
     await settled(() => view.render(React.createElement(App, { appId: 1, token: who })))
+    const find = (label) => [...box.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent.trim()) === label)
     const press = async (label) => {
-      const button = [...box.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent.trim()) === label)
+      const button = find(label)
       assert.ok(button && !button.disabled, `no "${label}" to press`)
       await settled(() => button.click())
     }
-    return { press, text: () => box.textContent, shield: (id) => box.querySelector(`[data-model="${id}"] .or-shield`)?.className.split('is-')[1],
+    return { find, press, text: () => box.textContent, shield: (id) => box.querySelector(`[data-model="${id}"] .or-shield`)?.className.split('is-')[1],
       point: (id, type) => settled(() => box.querySelector(`[data-model="${id}"] .or-shield`).dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true }))),
       keep: (level) => settled(() => {
         const button = box.querySelector(`[aria-label="Data retention"] .is-${level}`).closest('button')
@@ -132,7 +140,7 @@ function startMobius(t, saved) {
       tip: () => box.querySelector('.or-tip')?.textContent,
       openModel: (id) => settled(() => box.querySelector(`[data-model="${id}"]`).click()), meter: () => box.querySelector('[role="meter"]') }
   }
-  return { openrouter, writes, levels, hold, open, saved: () => file }
+  return { mobius, openrouter, writes, levels, hold, open, saved: () => file, save: (pick) => { file = pick; version++ } }
 }
 
 test('a late answer from an older catalogue read never replaces newer effort levels', async (t) => {
@@ -588,4 +596,60 @@ test('Rankings and Activity tell an unreachable OpenRouter apart from a key that
   openrouter.rankings = () => json({ error: 'denied', reason: 'not allowed' }, 403, { 'X-Vault-Denied': '1' })
   await a.press('Try again')
   assert.match(a.text(), /Allow the rankings/)
+})
+
+const idsOf = (pick) => pick.models.map((row) => row.id)
+// An undone save asks Möbius several times before it gives up.
+const undone = (step) => act(async () => { step(); await new Promise((done) => setTimeout(done, 3200)) })
+
+test('a saved list another provider now clashes with can be started over', async (t) => {
+  const saved = pickOf(BASIC, [OPUS, DEEPSEEK])
+  const { mobius, open, saved: file } = startMobius(t, saved)
+  mobius.taken = [DEEPSEEK]
+  const a = await open('A')
+  await a.press('Models')
+  assert.doesNotMatch(a.text(), /Start over/)
+  await undone(() => a.find('Remove Gemini Helium from your picker').click())
+  assert.match(a.text(), /can't use your saved list.*Start over replaces it with the models in your picker now\./)
+  assert.deepEqual(file(), saved)
+  await a.press('Start over')
+  assert.deepEqual(file(), { models: DECLARED.models, default_model: DECLARED.default_model })
+  assert.doesNotMatch(a.text(), /Start over/)
+  await a.press('Remove Gemini Helium from your picker')
+  assert.deepEqual(idsOf(file()), idsOf(DECLARED).filter((id) => id !== GEMINI))
+})
+
+test('when only the added model clashes, the saved list still works and starting over is not offered', async (t) => {
+  const saved = pickOf(BASIC, [OPUS, GEMINI])
+  const { mobius, open, saved: file } = startMobius(t, saved)
+  mobius.taken = [DEEPSEEK]
+  const a = await open('A')
+  await a.press('Models')
+  await undone(() => a.find('Add DeepSeek V4.1 to your picker').click())
+  assert.match(a.text(), /didn't accept the new list.*so the change was undone\./)
+  assert.doesNotMatch(a.text(), /Start over/)
+  assert.deepEqual(file(), saved)
+})
+
+test('a damaged saved list can be started over', async (t) => {
+  const { open, saved: file } = startMobius(t, '{"models": [')
+  const a = await open('A')
+  await a.press('Models')
+  await a.press('Remove Gemini Helium from your picker')
+  assert.match(a.text(), /your saved list is damaged\. Start over replaces it/)
+  await a.press('Start over')
+  assert.deepEqual(idsOf(file()), idsOf(DECLARED))
+})
+
+test('starting over keeps a list another window saved in the meantime', async (t) => {
+  const { open, save, saved: file } = startMobius(t, '{"models": [')
+  const a = await open('A')
+  await a.press('Models')
+  await a.press('Remove Gemini Helium from your picker')
+  const repaired = pickOf(BASIC, [GEMINI])
+  save(repaired)
+  await a.press('Start over')
+  assert.match(a.text(), /your saved list has changed since, so it was kept/)
+  assert.doesNotMatch(a.text(), /Start over/)
+  assert.deepEqual(file(), repaired)
 })

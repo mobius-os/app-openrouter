@@ -138,6 +138,13 @@ Möbius sets a whole list aside when another provider already offers one of its
 models. If a change causes that, or Möbius can't confirm it uses the new list,
 the app undoes the change and says so, unless another window has saved since.
 
+The clash can also come after you saved: another app starts offering one of
+your models. Möbius then offers the models in `mobius.json` instead, and no edit
+of your saved list can succeed. When an edit runs into that, or into a damaged
+saved file, the message offers **Start over**, which saves the list from
+`mobius.json` as your pick; Möbius never refuses that one for a clash. It isn't
+offered when only the model you just added clashes, because your list still works.
+
 ## Known limits
 
 - OpenRouter's Responses API is stateless and still labelled beta; it rejects
