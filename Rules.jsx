@@ -45,7 +45,6 @@ const LISTS = [
   { field: 'allowed_providers', kind: 'providers', label: 'Only these providers', none: 'Any provider' },
   { field: 'ignored_providers', kind: 'providers', label: 'Blocked providers', none: 'None' },
 ]
-const sameSet = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort())
 
 // A model's lasting id (`also`), as OpenRouter's rules name it. The list gives a version like
 // `:free` its base model's one, but a rule keeps the ending.
@@ -70,6 +69,11 @@ function useChoices(token, kind, needed) {
 }
 // A rule may name a model by either of its ids; OpenRouter also takes `all`.
 const matches = (entry, choice) => entry === 'all' || entry === choice.id || entry === choice.also
+// Whether two lists name the same things. OpenRouter answers with a model's lasting id, whichever it was sent.
+const sameList = (a, b, choices) => {
+  const ids = (list) => JSON.stringify([...new Set((list || []).map((entry) => choices.find((c) => c.id === entry)?.also || entry))].sort())
+  return ids(a) === ids(b)
+}
 const nameOf = (entry, choices) => entry === 'all' ? 'Every model' : choices.find((c) => c.id === entry)?.name || choices.find((c) => c.also === entry)?.name || entry
 const brief = (names) => names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')
 
@@ -118,7 +122,7 @@ function ListSheet({ list, rules, choices, models, busy, error, onSave, onClose 
           {stops.length > 0 && <div className="or-note is-warn is-start"><Warning width={16} height={16} /> <span>Möbius chats won't be able to use {brief(stops)}.</span></div>}
           {error && <div className="or-note is-bad is-start" role="alert"><Warning width={16} height={16} /> {error}.</div>}
           <button type="button" className="or-btn is-ghost" onClick={() => setPicked([])} disabled={busy || !picked.length}>Clear</button>
-          <button type="button" className="or-btn is-strong" onClick={() => onSave(picked)} disabled={busy || choices.loading || Boolean(choices.error) || sameSet(picked, saved)}>
+          <button type="button" className="or-btn is-strong" onClick={() => onSave(picked)} disabled={busy || choices.loading || Boolean(choices.error) || sameList(picked, saved, choices.rows)}>
             {busy ? 'Saving…' : `Save${picked.length ? ` (${picked.length})` : ''}`}
           </button>
         </div>
@@ -226,12 +230,13 @@ export function RulesPage({ token, ready, account, models, retention, askKey, as
   const togglePrivacy = (x) => run(x.id, () => saveRules(x.fields(!x.on(values)), (next) => x.on(next) !== x.on(values)))
   // OpenRouter replaces a whole list, so one changed elsewhere meanwhile is shown, not overwritten.
   const saveList = (picked) => run(open, async () => {
+    const same = (a, b) => sameList(a, b, choicesOf(list).rows)
     const now = await readGuardrail(token, rules.id).catch((e) => { if (e.status === 404) return {}; throw e })
-    if (!sameSet(now[open], values[open])) {
+    if (!same(now[open], values[open])) {
       showRules(now)
       throw new Error('This list was changed somewhere else. Close this and open it again to see the new one')
     }
-    await saveRules({ [open]: picked.length ? picked : null }, (next) => sameSet(next[open], picked))
+    await saveRules({ [open]: picked.length ? picked : null }, (next) => same(next[open], picked))
   })
   const saveKeyLimit = (limit, reset) => run('key', async () => {
     // Only what changed, so a change made elsewhere meanwhile stays.

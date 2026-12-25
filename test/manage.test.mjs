@@ -212,6 +212,27 @@ test('a model rule warns when it stops a model Möbius uses, by either of its id
   assert.deepEqual(or.sent[0].body, { ignored_models: [GEMINI] })
 })
 
+test('a saved model list counts as saved when OpenRouter answers with the other id', async (t) => {
+  const { openrouter, or, a } = await start(t, null)
+  openrouter.publicModels = models
+  await a.press('Rules')
+  for (const [list, field] of [['Blocked models', 'ignored_models'], ['Only these models', 'allowed_models']]) {
+    await a.press(list)
+    await tick(a, 'Gemini Helium')
+    await tick(a, 'Claude Opus 5.6 (batch)')
+    await a.press('Save (2)')
+    assert.equal(alert(a), '', list)
+    assert.equal(a.box.querySelector('dialog'), null, list)
+    assert.deepEqual(or.rules[field], [`${GEMINI}-2026`, `${OPUS}-2026:batch`])
+    // Taking one off and putting it back is no change.
+    await a.press(list)
+    await tick(a, 'Gemini Helium')
+    await tick(a, 'Gemini Helium')
+    assert.ok(a.find('Save (2)').disabled, list)
+    await a.press(`Close ${list.toLowerCase()}`)
+  }
+})
+
 test('a rule for one version of a model leaves its other versions alone', async (t) => {
   const { openrouter, or, a } = await start(t, null, { rules: { ignored_models: [`${OPUS}-2026:batch`] } })
   openrouter.publicModels = models
