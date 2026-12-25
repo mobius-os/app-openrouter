@@ -199,7 +199,7 @@ export function RulesPage({ token, keyState, account, models, retention, askKey,
   const readNow = () => readRules(token, account)
   const read = useMemo(() => workspace ? readNow : null, [token, workspace, label])
   const { state, data, setData, message, ask, retry, answered } = useVaultRead(read, askKey)
-  const scope = useScope(token, Boolean(data), askVault)
+  const scope = useScope(token, state === 'ok', askVault)
   // OpenRouter lets only a key for the whole account change a workspace's limits.
   const fixedLimits = scope.data === 'workspace'
   const [open, setOpen] = useState('')   // 'key', an interval or a list's field

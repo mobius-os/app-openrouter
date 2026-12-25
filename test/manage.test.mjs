@@ -389,6 +389,19 @@ test('a key for one workspace is told apart, and its spending limits are view-on
   assert.ok(a.find('Blocked models'))
 })
 
+test('a replaced key is asked again what it covers', async (t) => {
+  const { a, or } = await start(t)
+  or.scope = () => says('Management key is scoped to a workspace; this request requires an organization-scoped management key', 403)
+  await a.press('Rules')
+  assert.match(a.text(), /covers only this workspace/)
+  or.refuse = or.down = () => says('No auth credentials found', 401)
+  await toggle(a, 'Block training on paid models')
+  or.refuse = or.down = or.scope = null
+  await a.press('Check again')
+  assert.match(a.text(), /covers your whole account/)
+  assert.ok(a.find('Each month'))
+})
+
 test('a scope OpenRouter does not name is not guessed', async (t) => {
   const { a, or } = await start(t)
   or.scope = () => says('Management key does not have permission for this request', 403)

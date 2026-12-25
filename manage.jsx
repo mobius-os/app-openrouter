@@ -107,7 +107,7 @@ const SCOPES = {
   unknown: 'OpenRouter won\'t say what your management key covers. It\'s probably a Custom key.',
 }
 
-// The scope of the management key, read once the page `loaded` with it.
+// The scope of the management key, read each time the page `loaded` with it: it may be a new key.
 export function useScope(token, loaded, askVault) {
   const read = useMemo(() => loaded ? () => readScope(token) : null, [token, loaded])
   const askKey = useMemo(() => () => askVault(SCOPE_REQUEST), [askVault])
