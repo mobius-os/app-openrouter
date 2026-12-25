@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRotateCw, Clock, Key, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { useMemo, useState } from 'react'
+import { ArrowRotateCw, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { AskLine, KeySetup, NEEDS_KEY, useVaultRead } from './KeySetup.jsx'
 import { perMillion } from './Models.jsx'
 import { compact, pct } from './Rankings.jsx'
-import { borrow, HOST } from './vault.js'
+import { ApiError, callApi, HOST, Refused } from './vault.js'
 
-// The owner's own OpenRouter activity on Home, from its Analytics API
+// The owner's own OpenRouter activity, a page of its own, from its Analytics API
 // (openrouter.ai/docs/api/api-reference/analytics). That API refuses the key
 // that runs models and takes a management key, so the app asks for a second
-// vault key and may send it to this one read-only address.
+// vault key and may send it only to these read-only addresses.
 const KEY = 'openrouter-activity'
 const PATH = '/api/v1/analytics/query'
+const CREDITS_PATH = '/api/v1/credits'
+const CREDITS_SITE = { host: HOST, methods: ['GET'], paths: [CREDITS_PATH] }
 export const ACTIVITY_REQUEST = {
   key: KEY,
-  reason: 'Shows your OpenRouter activity on Home: spending, requests, tokens and cache use. Use a read-only management key.',
-  sites: [{ host: HOST, methods: ['POST'], paths: [PATH] }],
+  reason: 'Shows your OpenRouter activity and credits left: spending, requests, tokens and cache use. Use a read-only management key.',
+  sites: [{ host: HOST, methods: ['POST'], paths: [PATH] }, CREDITS_SITE],
   inject: { type: 'header', name: 'Authorization', prefix: 'Bearer ' },
 }
+
+// For a key allowed before the app showed credits. It names the site only: see
+// `readRequest` in index.jsx.
+const CREDITS_REQUEST = { key: KEY, reason: 'Shows how many OpenRouter credits you have left. Read-only; nothing is spent.', sites: [CREDITS_SITE] }
 
 const RANGES = [{ days: 7, label: '7 days' }, { days: 30, label: '30 days' }]
 const DAY = 86_400_000
@@ -24,22 +31,16 @@ const SHADES = ['#4c9be8', 'var(--green)', 'var(--warning)', '#d879b4', 'var(--a
 const REST = 'color-mix(in srgb, var(--muted) 45%, var(--bg))'
 
 const num = (v) => Number(v) || 0      // counts arrive as strings
-const spend = (v) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: v > 0 && v < 1 ? 4 : 2 }).format(v)
+export const spend = (v) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: v > 0 && v < 1 ? 4 : 2 }).format(v)
 const dayName = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10)
 // The API takes whole seconds.
 const stamp = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`
 
-// Why the activity can't be shown: `needed` (no key, or not allowed) and
-// `rejected` (a key OpenRouter won't take here) need the owner.
-class Refused extends Error { constructor(state) { super(state); this.state = state } }
-
 async function query(token, body) {
-  const res = await borrow(KEY, PATH, token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  if (!res) throw new Refused('needed')
-  if (res.status === 401 || res.status === 403) throw new Refused('rejected')
-  if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
-  const { data } = await res.json()
+  const { data } = await callApi(KEY, PATH, token, { method: 'POST', body }).catch((e) => {
+    throw e instanceof ApiError && e.status === 403 ? new Refused('rejected') : e
+  })
   if (data.metadata?.truncated) throw new Error('OpenRouter sent only part of your activity')
   return data.data
 }
@@ -74,7 +75,7 @@ async function readActivity(token, days) {
   }
 }
 
-// Kept for five minutes across visits to Home; Refresh starts a new version.
+// Kept for five minutes across visits to the page; Refresh starts a new version.
 const kept = new Map()
 function activity(token, days, version) {
   const id = `${token} ${days} ${version}`, hit = kept.get(id)
@@ -86,23 +87,27 @@ function activity(token, days, version) {
 }
 
 export const DASHBOARD_CSS = `
+  .or-credits, .or-scope { align-items: center; }
+  .or-credits { min-height: 40px; padding-top: 12px; border-top: 1px solid var(--or-hair); }
+  .or-credits .or-more, .or-scope .or-more { margin: -8px 0; }   /* a full-size target that doesn't make the line taller */
+  .or-credits .is-low { color: var(--warning-text, var(--warning)); }
+  .or-credits .is-out { color: var(--danger-text, var(--danger)); }
   .or-dash { display: grid; gap: 14px; container: or-dash / inline-size; }
-  /* As tall as its period buttons, so the heading stays put when they appear. */
-  .or-dash .or-home-head { min-height: 34px; }
-  @media (pointer: coarse) { .or-dash .or-home-head { min-height: 50px; } }
+  .or-dash-tools { flex: none; display: flex; align-items: center; gap: 8px; }
+  .or-dash-tools > .or-btn { min-width: 108px; justify-content: center; }   /* fits its longer busy label, so nothing moves */
   .or-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
   .or-stat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 12px 14px; }
-  .or-stat h3 { grid-column: 1 / -1; margin: 0; font-size: 13px; font-weight: 400; color: var(--muted); }
+  .or-stat h2 { grid-column: 1 / -1; margin: 0; font-size: 13px; font-weight: 400; color: var(--muted); }
   .or-stat strong { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .or-stat small { grid-column: 1 / -1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .or-spark { width: 56px; height: 24px; overflow: visible; fill: none; stroke: color-mix(in srgb, var(--text) 60%, var(--bg)); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
   .or-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-  .or-panel h3 { margin: 0 0 4px; font-size: 14.5px; font-weight: 600; }
+  .or-panel h2 { margin: 0 0 4px; font-size: 14.5px; font-weight: 600; }
   .or-panel .or-rk-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
   .or-panel .or-rk-name { flex-wrap: nowrap; }
   .or-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 50%; align-self: center; margin-right: 2px; flex: none; }
   .or-chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 12px; }
-  .or-chart-head h3 { margin: 0; }
+  .or-chart-head h2 { margin: 0; }
   .or-chart-head span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
   .or-bars { display: flex; align-items: stretch; height: 160px; border-bottom: 1px solid var(--border); }
   .or-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 min(3px, 12%); }
@@ -112,10 +117,12 @@ export const DASHBOARD_CSS = `
   .or-axis { display: flex; justify-content: space-between; margin: 5px 0 6px; color: var(--muted); font-size: 12px; }
   @container or-dash (max-width: 860px) { .or-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @container or-dash (max-width: 560px) {
+    .or-page-row { flex-direction: column; }
     .or-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .or-stat:last-child { grid-column: 1 / -1; }
     .or-pair { grid-template-columns: minmax(0, 1fr); }
   }
+  @container or-dash (max-width: 330px) { .or-spark { display: none; } }
 `
 
 function Spark({ values }) {
@@ -128,7 +135,7 @@ function Stat({ label, value, now, before, values, days }) {
   const change = before && now != null ? (now - before) / before : null
   return (
     <section className="or-card or-stat">
-      <h3>{label}</h3>
+      <h2>{label}</h2>
       <strong>{value}</strong>
       <Spark values={values} />
       <small>{change == null ? 'No prior data' : Math.abs(change) < 0.005 ? 'No change'
@@ -140,7 +147,7 @@ function Stat({ label, value, now, before, values, days }) {
 function TopList({ title, rows, children }) {
   return (
     <section className="or-card or-panel">
-      {title && <h3>{title}</h3>}
+      {title && <h2>{title}</h2>}
       {children}
       <ol className="or-rk-list">
         {rows.map((x, i) => (
@@ -173,7 +180,7 @@ function ModelChart({ data, models }) {
   return (
     <>
       <div className="or-chart-head">
-        <h3>Usage by model</h3>
+        <h2>Usage by model</h2>
         <span>{shown ? `${named(shown.date)}: ${compact.format(shown.tokens)} tokens` : 'Tokens per day'}</span>
       </div>
       <div className="or-bars" role="img" aria-label={`Tokens per day for the last ${data.days} days, ${compact.format(data.total.tokens)} in total`} onPointerLeave={() => setOn(null)}>
@@ -188,73 +195,55 @@ function ModelChart({ data, models }) {
   )
 }
 
-const SETUP = {
-  needed: ['Connect your activity', null],
-  pending: ['Waiting for your key', 'Paste the management key in the Möbius card and allow it. This updates by itself.'],
-  denied: ['Activity not connected', 'The key request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Connect activity” here.'],
-  paused: ['Activity paused', `This app is switched off on the key's page in Settings › Keys › ${KEY}. Switch it back on there, then check again.`],
-  rejected: ['OpenRouter refused the key', `It has to be a management key that can read analytics; the key that runs models can't. Make a new one and replace it in Settings › Keys › ${KEY}.`],
+// Below this many dollars the card warns. At zero only free models still work, and
+// below it none do (openrouter.ai/docs/api/reference/limits).
+const LOW_CREDITS = 5
+
+// What's left, or why it can't be shown. It uses Activity's key. A key allowed
+// before the app showed credits lacks only that permission (`site`), which can be
+// asked for right here; without a working key, the Activity page explains how to
+// connect one. The vault answers both alike, so a one-number query tells them apart.
+async function readCredits(token) {
+  try { return (await callApi(KEY, CREDITS_PATH, token)).data } catch (e) {
+    if (e.state !== 'needed') throw e
+    const now = Date.now()
+    await query(token, { metrics: ['request_count'], time_range: { start: stamp(now - DAY), end: stamp(now) } })
+    throw new Refused('site')
+  }
 }
 
-function Connect({ state, onAsk, onRetry }) {
-  const [title, text] = SETUP[state]
-  const retry = state === 'rejected' || state === 'paused'
+// The credits line in Home's Usage card. Every state is one line where there is
+// room, so the card keeps its height while this loads.
+export function Credits({ token, version, askVault, onActivity }) {
+  const read = useMemo(() => () => readCredits(token), [token, version])
+  const askKey = useMemo(() => () => askVault(CREDITS_REQUEST), [askVault])
+  const credits = useVaultRead(read, askKey), { state, data } = credits
+  if (data && (state === 'ok' || state === 'loading')) {
+    const left = data.total_credits - data.total_usage
+    return (
+      <div className="or-spend-row or-credits">
+        <span><strong>{spend(left)}</strong> credits left</span>
+        {left < 0 ? <span className="is-out">Below zero. OpenRouter chats stop until you add credits.</span>
+          : left === 0 ? <span className={data.total_credits ? 'is-out' : undefined}>Only free models work</span>
+          : left < LOW_CREDITS ? <span className="is-low">Running low. Paid models stop when credits run out.</span>
+          : <span>{spend(data.total_usage)} used of {spend(data.total_credits)}</span>}
+      </div>
+    )
+  }
   return (
-    <section className="or-card or-status" aria-live="polite">
-      <div>
-        <div className="or-status-title">{title}</div>
-        <div className="or-status-sub">{text || 'See your spending, requests, tokens and top models here. OpenRouter shows these only to a management key, which is separate from the one that runs your models.'}</div>
-      </div>
-      {state !== 'pending' && state !== 'paused' && (
-        <ol className="or-steps">
-          <li>Create a key on <a className="or-link" href="https://openrouter.ai/settings/management-keys" target="_blank" rel="noopener noreferrer">OpenRouter's Management Keys page</a> and choose <strong>Read only</strong>. It can't run models or change anything.</li>
-          <li>{state === 'rejected' ? <>Replace the old key with it in Settings › Keys, then press <strong>Check again</strong>.</>
-            : <>Press <strong>Connect activity</strong> and paste the key into the Möbius card. It goes straight to your key vault; this app never sees it.</>}</li>
-        </ol>
-      )}
-      <div className="or-actions">
-        <button type="button" className="or-btn" onClick={retry ? onRetry : onAsk} disabled={state === 'pending'}>
-          {state === 'pending' ? <Clock width={16} height={16} /> : retry ? <ArrowRotateCw width={16} height={16} /> : <Key width={16} height={16} />}
-          {state === 'pending' ? 'Waiting for the key…' : retry ? 'Check again' : 'Connect activity'}
-        </button>
-      </div>
-    </section>
+    <div className="or-spend-row or-credits">
+      {state === 'needed' || state === 'rejected'
+        ? <><span>Connect your activity to see your credits.</span><button type="button" className="or-more" onClick={onActivity}>Open Activity</button></>
+        : <AskLine read={credits} name={KEY} what="your credits" offer="See how many credits you have left." button="Show credits left" />}
+    </div>
   )
 }
 
-// Until `ready`, when the connection is still being checked, it only holds its place.
-export function Dashboard({ ready, token, catalog, version, askKey }) {
+// The Activity page. `onRefresh` moves on to a new `version`, which is read afresh.
+export function ActivityPage({ token, catalog, version, onRefresh, askKey }) {
   const [days, setDays] = useState(30)
-  const [state, setState] = useState('loading')   // loading | ok | error | a key of SETUP
-  const [data, setData] = useState(null)
-  const [message, setMessage] = useState('')
-  const [tries, setTries] = useState(0)
-  const latest = useRef(0)
-
-  // Only the latest read may show its answer; the last one stays up meanwhile.
-  useEffect(() => {
-    if (!ready) return
-    const read = ++latest.current
-    activity(token, days, version).then(
-      (answer) => { if (read === latest.current) { setData(answer); setState('ok') } },
-      (e) => { if (read === latest.current) { setMessage(e.message); setState(e instanceof Refused ? e.state : 'error') } })
-    return () => { latest.current++ }
-  }, [ready, token, days, version, tries])
-  const retry = () => { setState('loading'); setTries((n) => n + 1) }
-
-  // Asking again is how the app learns the owner's answer.
-  const ask = useCallback(async () => {
-    try {
-      const body = await askKey(), answer = body.sites_request || body.status
-      if (answer === 'granted') retry()
-      else setState(answer)
-    } catch (e) { setMessage(e.message); setState('error') }
-  }, [askKey])
-  useEffect(() => {
-    if (state !== 'pending') return
-    const id = setInterval(() => { if (window.mobius?.visible !== false) ask() }, 4000)
-    return () => clearInterval(id)
-  }, [state, ask])
+  const read = useMemo(() => () => activity(token, days, version), [token, days, version])
+  const { state, data, message, ask, retry, wait, answered } = useVaultRead(read, askKey)
 
   const names = useMemo(() => {
     const map = new Map()
@@ -273,16 +262,27 @@ export function Dashboard({ ready, token, catalog, version, askKey }) {
       values={shown.daily.map((d) => d[key] || 0)} days={days} />
   )
   return (
-    <section className="or-dash" aria-labelledby="or-dash-h">
-      <div className="or-home-head">
-        <h2 id="or-dash-h">Activity</h2>
-        {data && (
-          <div className="or-rk-range" role="group" aria-label="Period">
-            {RANGES.map((r) => <button key={r.days} type="button" aria-pressed={days === r.days} onClick={() => { setState('loading'); setDays(r.days) }}>{r.label}</button>)}
+    <div className="or-wrap is-wide or-dash">
+      <div className="or-page-row">
+        <header className="or-page-head">
+          <h1>Activity</h1>
+          <p>What you spend and use on OpenRouter, with every key.</p>
+        </header>
+        {!NEEDS_KEY.has(state) && (
+          <div className="or-dash-tools">
+            <div className="or-rk-range" role="group" aria-label="Period">
+              {RANGES.map((r) => <button key={r.days} type="button" aria-pressed={days === r.days} onClick={() => { wait(); setDays(r.days) }}>{r.label}</button>)}
+            </div>
+            <button type="button" className="or-btn is-ghost" onClick={() => { wait(); onRefresh() }} disabled={state === 'loading'}>{state === 'loading' ? 'Refreshing…' : 'Refresh'}</button>
           </div>
         )}
       </div>
-      {SETUP[state] ? <Connect state={state} onAsk={ask} onRetry={retry} />
+      {NEEDS_KEY.has(state) ? (
+        <KeySetup state={state} name={KEY} what="activity" onAsk={ask} onRetry={retry} onAnswered={answered}
+          why="See your spending, requests, tokens and top models here, and your credits left on Home. OpenRouter shows these only to a management key, which is separate from the one that runs your models."
+          make={<>and choose <strong>Read only</strong>. It can't run models or change anything.</>}
+          rejected="It has to be a management key that can read analytics; the key that runs models can't." />
+      )
         : state === 'error' ? (
           <section className="or-card or-status" role="alert">
             <div className="or-note is-bad"><Warning width={16} height={16} aria-hidden="true" /> <span>Couldn't load your activity. {message}.</span></div>
@@ -309,6 +309,6 @@ export function Dashboard({ ready, token, catalog, version, askKey }) {
             )}
           </>
         )}
-    </section>
+    </div>
   )
 }

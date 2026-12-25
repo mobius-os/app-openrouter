@@ -34,7 +34,7 @@ directly; Möbius records no cost for these models.
 
 ## The app
 
-A side menu (a segmented bar on narrow windows) has three pages:
+A side menu (a segmented bar on narrow windows) has five pages:
 
 - **Home**: the connection, and a progress bar of the key's spending against
   its limit (just the amount spent when the key has no limit), with when it was
@@ -44,13 +44,15 @@ A side menu (a segmented bar on narrow windows) has three pages:
   which one runs background tasks. The button stays when the key check fails or
   OpenRouter rejects the key, so background work can still be moved elsewhere.
   A Möbius without these controls keeps them in Settings, and the button stays
-  hidden. Below, **Activity** (`Dashboard.jsx`) shows spend, requests, tokens,
-  cache hit rate and average price for the last 7 or 30 days against the period
-  before, tokens per day by model, and the top models, keys and apps.
-  OpenRouter's Analytics API (`POST /api/v1/analytics/query`) takes only a
-  management key, so this part asks for a second vault key,
-  `openrouter-activity`, that the app may send to that one address; a read-only
-  management key is enough.
+  hidden. The Usage card also shows the **credits left**, with a
+  warning below $5; at zero only free models work, and below zero none do.
+- **Activity** (`Dashboard.jsx`): spend, requests, tokens, cache hit rate and
+  average price for the last 7 or 30 days against the period before, tokens per
+  day by model, and the top models, keys and apps. OpenRouter's Analytics API
+  (`POST /api/v1/analytics/query`) takes only a management key, so this part
+  asks for a second vault key, `openrouter-activity`, that the app may send to
+  that address and to `GET /api/v1/credits` (for the credits left on Home); a
+  read-only management key is enough.
 - **Models** (`Models.jsx`): works like openrouter.ai/models. One search box
   over name, maker and id covers **My models** (what the picker offers,
   Möbius's fallback first) and **More on OpenRouter** (the rest of the tool-capable
@@ -94,6 +96,31 @@ A side menu (a segmented bar on narrow windows) has three pages:
   (top apps). Answers are cached for an hour because the Data API allows 500
   requests a day per account. Source attribution (CC BY 4.0) is shown under
   the rankings.
+- **Rules** (`Rules.jsx`): what the key Möbius uses may do. First its own spending
+  limit and when that starts over; then what applies to every key in its
+  workspace: spending limits per day, week, month and in total (workspace
+  budgets), privacy rules, and lists of allowed and blocked models and providers
+  (the workspace's default guardrail). They only add to your account's own
+  privacy settings. The page names the models in your Möbius picker that a rule
+  stops. The app works with that one key: it doesn't make, list or delete others.
+
+Rules (`manage.jsx`) uses a third vault key, `openrouter-manage`: a management
+key with read/write access, which OpenRouter never lets run models. The app asks
+for it only when you press **Connect management key**. It may be sent to
+`/api/v1/keys` (to find the key Möbius uses and change its limit; not to create
+or delete one), `/api/v1/workspaces/*` and `/api/v1/guardrails/*`, with the
+methods listed in `MANAGE_REQUEST`. The page says whether that key covers the
+whole account or one workspace. OpenRouter has no field for it, so the app lists
+workspaces, which only a key for the whole account may do. Whether a key is
+read-only shows only when a change is refused. A key limited to one workspace
+can't change workspace limits, so Rules shows them as view-only, and a Custom
+key shows only the parts it was given.
+
+Around those pages: the app reopens on the page and model you were on. A request
+for a key is answered in the page that asked, beside its instructions
+(`KeySpot` in `KeySetup.jsx`); one still waiting shows there when you come back,
+not over the app. `signal.js` tells Reflection that the app opened, which
+kinds of changes went through and what failed.
 
 ## Choosing models
 
@@ -147,6 +174,9 @@ offered when only the model you just added clashes, because your list still work
 
 ## Known limits
 
+- Credits can't be bought here; the button opens OpenRouter.
+- The low-credit warning shows only on Home. Möbius sends no notification for it.
+- Rules covers one workspace, the one your Möbius key belongs to.
 - OpenRouter's Responses API is stateless and still labelled beta; it rejects
   `store: true` and `previous_response_id`, which Möbius's engine does not send.
 - Models come and go on OpenRouter. One it withdraws stays in your picker

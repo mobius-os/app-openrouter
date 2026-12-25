@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRotateCw, Check, Clock, Key, Plus, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { KeySpot } from './KeySetup.jsx'
 import { entryFromCatalog, MAKERS, usable } from './Models.jsx'
-import { borrow } from './vault.js'
+import { useErrorSignal } from './signal.js'
+import { borrow, VAULT_KEY } from './vault.js'
 
 // OpenRouter's Data API (openrouter.ai/docs/cookbook/administration/data-api):
 // the public rankings behind openrouter.ai/rankings. It takes the same key,
@@ -27,7 +29,7 @@ class Refused extends Error {}
 async function getJson(path, token) {
   const hit = cache.get(path)
   if (hit && Date.now() - hit.at < HOUR) return hit.body
-  const res = await borrow('openrouter', path, token)
+  const res = await borrow(VAULT_KEY, path, token)
   if (!res) throw new Refused('not allowed')
   if (res.status === 429) throw new Error('OpenRouter allows 500 rankings requests a day. Try again later.')
   if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
@@ -133,6 +135,7 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
   const failed = state === 'error' && failure?.days === days ? failure.message : ''
 
   useEffect(() => { if (connected) load() }, [connected, load])
+  useErrorSignal('rankings', failed)
 
   // Ask the vault for the two rankings addresses; asking again is how the
   // page learns the owner's answer.
@@ -225,13 +228,14 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
               <div className="or-status-title">{state === 'pending' ? 'Waiting for you' : state === 'denied' ? 'Rankings not allowed' : 'Allow the rankings'}</div>
               <div className="or-status-sub">
                 {state === 'pending'
-                  ? 'Allow the openrouter key on the two rankings addresses in Möbius (Settings › Keys › openrouter). This page updates by itself.'
+                  ? 'Allow the two rankings addresses in the Möbius card. This page updates by itself.'
                   : state === 'denied'
                     ? 'The request was declined. To be asked again, press “Let it ask again” in Settings › Keys, then “Allow rankings” here.'
                     : 'Rankings come from OpenRouter\'s Data API with the same key. Your key isn\'t allowed there yet: Möbius asks you once to add the two rankings addresses. Nothing is spent; the rankings are free.'}
               </div>
             </div>
           </div>
+          <KeySpot name={VAULT_KEY} onAnswered={() => state === 'pending' ? allow() : load()} />
           <div className="or-actions">
             <button type="button" className="or-btn is-strong" onClick={allow} disabled={state === 'pending'}>
               {state === 'pending' ? <Clock width={16} height={16} /> : <Key width={16} height={16} />}
