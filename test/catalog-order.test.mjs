@@ -91,6 +91,7 @@ function startMobius(t, saved) {
       if (init.method === 'PUT') await held('save')
       return store(init)
     }
+    if (url.includes('/api/v1/datasets/')) return openrouter.rankings()
     if (url.endsWith('/api/v1/analytics/query')) {
       if (!openrouter.activity) return json({}, 403, { 'X-Vault-Denied': '1' })
       const answer = openrouter.activity(JSON.parse(init.body))
@@ -531,7 +532,7 @@ test('Model settings stays when the key check fails or OpenRouter rejects the ke
   const answers = [
     ['failed', () => json({}, 503), /Couldn't check your connection/, true],
     ['unreachable', () => vault(502, 'openrouter.ai could not be resolved'), /Couldn't check your connection.*openrouter\.ai could not be resolved\. Your key/, true],
-    ['locked', () => vault(423, 'openrouter is locked. The owner unlocks it in Settings › Keys.'), /Couldn't check your connection.*Settings › Keys\. Your key/, true],
+    ['locked', () => vault(423, 'openrouter is locked.'), /Couldn't check your connection.*Settings › Keys\. Your key/, true],
     ['rejected', () => json({}, 401), /OpenRouter rejected the key/, true],
     ['not allowed', () => vault(403, 'not allowed'), /Not connected/, false],
     ['no key', () => vault(404, 'no such key'), /Not connected/, false],
@@ -573,4 +574,18 @@ test('A model list Möbius couldn\'t fetch is shown as a failure to retry, not a
   assert.doesNotMatch(a.text(), /isn't letting this app read/)
   await a.press('Models')
   assert.match(a.text(), /Couldn't load OpenRouter's models\. openrouter\.ai could not be resolved/)
+})
+
+test('Rankings and Activity tell an unreachable OpenRouter apart from a key that isn\'t allowed', async (t) => {
+  const { openrouter, open } = startMobius(t, pickOf(BASIC))
+  const unreachable = () => json({ error: 'upstream', reason: 'openrouter.ai could not be resolved' }, 502, { 'X-Vault-Denied': '1' })
+  openrouter.activity = openrouter.rankings = unreachable
+  const a = await open('offline')   // the app keeps activity per window: a new one reads afresh
+  assert.match(a.text(), /Couldn't load your activity\. openrouter\.ai could not be resolved\./)
+  assert.doesNotMatch(a.text(), /Connect your activity/)
+  await a.press('Rankings')
+  assert.match(a.text(), /Couldn't load the rankings for the last 7 days\. openrouter\.ai could not be resolved/)
+  openrouter.rankings = () => json({ error: 'denied', reason: 'not allowed' }, 403, { 'X-Vault-Denied': '1' })
+  await a.press('Try again')
+  assert.match(a.text(), /Allow the rankings/)
 })

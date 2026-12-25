@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRotateCw, Check, Clock, Key, Plus, Warning } from '@openai/apps-sdk-ui/components/Icon'
 import { entryFromCatalog, MAKERS, usable } from './Models.jsx'
+import { borrow } from './vault.js'
 
 // OpenRouter's Data API (openrouter.ai/docs/cookbook/administration/data-api):
 // the public rankings behind openrouter.ai/rankings. It takes the same key,
 // on two more addresses the owner allows once (KEY_REQUEST in index.jsx).
-const BASE = '/api/keys/use/openrouter/openrouter.ai/api/v1/datasets'
+const BASE = '/api/v1/datasets'
 export const RANKING_PATHS = ['/api/v1/datasets/rankings-daily', '/api/v1/datasets/app-rankings']
 
 const RANGES = [{ id: 'week', label: 'This week', days: 7 }, { id: 'month', label: 'This month', days: 30 }]
@@ -23,15 +24,15 @@ const cache = new Map()
 const HOUR = 3600_000
 
 class Refused extends Error {}
-async function getJson(url, headers) {
-  const hit = cache.get(url)
+async function getJson(path, token) {
+  const hit = cache.get(path)
   if (hit && Date.now() - hit.at < HOUR) return hit.body
-  const res = await fetch(url, { headers })
-  if (res.headers.get('X-Vault-Denied')) throw new Refused('not allowed')
+  const res = await borrow('openrouter', path, token)
+  if (!res) throw new Refused('not allowed')
   if (res.status === 429) throw new Error('OpenRouter allows 500 rankings requests a day. Try again later.')
   if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
   const body = await res.json()
-  cache.set(url, { at: Date.now(), body })
+  cache.set(path, { at: Date.now(), body })
   return body
 }
 
@@ -89,7 +90,6 @@ function Change({ now, before }) {
 }
 
 export function RankingsPage({ token, catalog, pickedIds, connected, canPick, full, saving, onAdd, askKey, onConnect }) {
-  const auth = { Authorization: `Bearer ${token}` }
   const [range, setRange] = useState('week')
   const [state, setState] = useState('loading')   // loading | ok | needed | pending | denied | error
   // Results and failures carry the period they were read for, and only the
@@ -110,8 +110,8 @@ export function RankingsPage({ token, catalog, pickedIds, connected, canPick, fu
     const curStart = iso(daysAgo(days))
     try {
       const [rk, ap] = await Promise.all([
-        getJson(`${BASE}/rankings-daily?start_date=${iso(start)}&end_date=${iso(end)}`, auth),
-        getJson(`${BASE}/app-rankings?sort=popular&limit=${TOP}&start_date=${curStart}&end_date=${iso(end)}`, auth),
+        getJson(`${BASE}/rankings-daily?start_date=${iso(start)}&end_date=${iso(end)}`, token),
+        getJson(`${BASE}/app-rankings?sort=popular&limit=${TOP}&start_date=${curStart}&end_date=${iso(end)}`, token),
       ])
       if (request !== latest.current) return
       setResult({ days, rows: rk.data || [], curStart, apps: ap.data || [], asOf: rk.meta?.as_of || '' })

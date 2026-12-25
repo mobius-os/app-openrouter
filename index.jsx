@@ -3,12 +3,12 @@ import { ArrowRotateCw, ArrowUpRight, Brain, Clock, Cube, Home, Key, TrophyTop, 
 import { entryFromCatalog, MAX_MODELS, ModelsPage, MODELS_CSS, newestModels, refreshEfforts, useRetention, useStats } from './Models.jsx'
 import { RankingsPage, RANKINGS_CSS, RANKING_PATHS } from './Rankings.jsx'
 import { ACTIVITY_REQUEST, Dashboard, DASHBOARD_CSS } from './Dashboard.jsx'
+import { borrow, HOST } from './vault.js'
 import manifest from './mobius.json'
 
 // The vault key Möbius's model relay sends to OpenRouter. It must match
 // `model_provider.secret_name` in mobius.json.
 const KEY = 'openrouter'
-const HOST = 'openrouter.ai'
 const KEY_REQUEST = {
   key: KEY,
   reason: 'Sends your Möbius chats to the OpenRouter models you pick, and shows this key\'s spending, model prices and OpenRouter\'s public rankings.',
@@ -332,23 +332,12 @@ export default function App({ appId, token }) {
     } catch (e) { setModelsError(e.message) }
   }, [providerId, token])
 
-  // Asks OpenRouter through the vault, which adds the key. Null when the vault says
-  // this app may not. It marks its other failures the same way (OpenRouter can't
-  // be reached, a locked key): those throw its reason, like any failed request.
-  const askOpenRouter = async (path, options) => {
-    const res = await fetch(`/api/keys/use/${KEY}/${HOST}${path}`, { headers: auth, ...options })
-    if (!res.headers.get('X-Vault-Denied')) return res
-    if (res.status === 403 || res.status === 404) return null
-    const { reason } = await res.json().catch(() => ({}))
-    throw new Error(reason?.replace(/\.$/, '') || `Möbius answered ${res.status}`)
-  }
-
   // Borrowing the key for OpenRouter's own key details is the connection
   // check: the vault refuses until the owner allows the key, and OpenRouter
   // answers 401 for a key it does not accept.
   const checkKey = useCallback(async () => {
     try {
-      const res = await askOpenRouter('/api/v1/key')
+      const res = await borrow(KEY, '/api/v1/key', token)
       if (!res) { setKeyState('none'); setAccount(null); return false }
       if (res.status === 401 || res.status === 403) { setKeyState('rejected'); setAccount(null); return false }
       if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
@@ -363,7 +352,7 @@ export default function App({ appId, token }) {
 
   // OpenRouter's catalogue, or null when the vault refuses the read.
   const readCatalog = async (signal) => {
-    const res = await askOpenRouter('/api/v1/models', { signal })
+    const res = await borrow(KEY, '/api/v1/models', token, { signal })
     if (!res) return null
     if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
     return (await res.json()).data || []

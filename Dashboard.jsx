@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRotateCw, Clock, Key, Warning } from '@openai/apps-sdk-ui/components/Icon'
 import { perMillion } from './Models.jsx'
 import { compact, pct } from './Rankings.jsx'
+import { borrow, HOST } from './vault.js'
 
 // The owner's own OpenRouter activity on Home, from its Analytics API
 // (openrouter.ai/docs/api/api-reference/analytics). That API refuses the key
 // that runs models and takes a management key, so the app asks for a second
 // vault key and may send it to this one read-only address.
 const KEY = 'openrouter-activity'
-const HOST = 'openrouter.ai'
 const PATH = '/api/v1/analytics/query'
 export const ACTIVITY_REQUEST = {
   key: KEY,
@@ -35,11 +35,8 @@ const stamp = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`
 class Refused extends Error { constructor(state) { super(state); this.state = state } }
 
 async function query(token, body) {
-  const res = await fetch(`/api/keys/use/${KEY}/${HOST}${PATH}`, {
-    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  })
-  if (res.status === 423) throw new Error('Your key vault is locked. Unlock it in Settings › Keys')
-  if (res.headers.get('X-Vault-Denied')) throw new Refused('needed')
+  const res = await borrow(KEY, PATH, token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  if (!res) throw new Refused('needed')
   if (res.status === 401 || res.status === 403) throw new Refused('rejected')
   if (!res.ok) throw new Error(`OpenRouter answered ${res.status}`)
   const { data } = await res.json()
