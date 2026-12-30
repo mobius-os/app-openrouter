@@ -1,5 +1,9 @@
 # OpenRouter
 
+> **This app has moved** to
+> [alenbrkic-cod/app-openrouter](https://github.com/alenbrkic-cod/app-openrouter).
+> This repository stays so existing installs can follow it there.
+
 Adds [OpenRouter](https://openrouter.ai) as a model provider in Möbius. One
 OpenRouter key gives chats, helpers and background work access to models from
 OpenAI, Anthropic, Google, DeepSeek, Qwen, Moonshot, Z.ai, xAI, MiniMax,
@@ -11,7 +15,7 @@ Install it from the Möbius App Store, or paste this manifest address into
 **Install from link**:
 
 ```
-https://raw.githubusercontent.com/mobius-os/app-openrouter/main/mobius.json
+https://raw.githubusercontent.com/alenbrkic-cod/app-openrouter/main/mobius.json
 ```
 
 Then open the app, press **Connect OpenRouter** and paste a key from

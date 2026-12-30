@@ -1,7 +1,11 @@
 {
   "id": "openrouter",
+  "package_id": "urn:uuid:d137a3f2-e0a7-4cb7-af2d-c262ffc64820",
+  "moved_to": {
+    "manifest_url": "https://raw.githubusercontent.com/alenbrkic-cod/app-openrouter/main/mobius.json"
+  },
   "name": "OpenRouter",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
   "author": "mobius-os",
   "license": "MIT",
@@ -25,6 +29,7 @@
     ]
   },
   "store": {
+    "retired": "OpenRouter is now a community app, published by alenbrkic-cod. Update to keep getting new versions.",
     "category": "developer",
     "tagline": "Use OpenRouter's models with one key.",
     "description": "Connect one OpenRouter key and its models join your Möbius model picker. Compare them by price, speed, uptime and what their providers do with your prompts, and check OpenRouter's own usage rankings. Set spending limits and privacy rules, and choose which models and providers your chats may use. Follow your credits, spending, requests and tokens over time. Rules and activity each use an OpenRouter management key of their own, which you add only if you want them. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-25 13:57 UTC. Licensed under CC BY 4.0.",
